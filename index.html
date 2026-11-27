@@ -20,7 +20,7 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,
 .row{display:flex;gap:10px;align-items:center;justify-content:center}
 .row+.row{margin-top:12px}
 button{font:inherit;border:0;border-radius:16px;color:#fff;background:rgba(255,255,255,.18);min-height:56px;min-width:56px;font-size:22px;font-weight:700;cursor:pointer;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
-#freeze{flex:1;max-width:220px;background:#2563eb;font-size:19px}
+#freeze{flex:1;max-width:240px;background:#2563eb;font-size:21px;min-height:64px;border-radius:32px}
 #freeze.on{background:#ea580c}
 .small{font-size:13px;opacity:.85}
 input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
@@ -39,12 +39,12 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   <div id="count">–<small>개</small></div>
   <div id="status">카메라 켜는 중…</div>
 </div>
-<div id="tip">단색 쟁반 위에 알약을 <b>한 층으로 흩어</b> 놓고 <b>⏸ 고정</b>을 누르면 정밀하게 셉니다.<br><b>쟁반 전체가 화면 안에</b> 들어오게 비추세요. 화면 가장자리·쟁반 밖은 세지 않습니다. 한 번에 한 가지 약만 세세요. <span class="small">(눌러서 닫기)</span></div>
+<div id="tip">단색 쟁반 위에 알약을 <b>한 층으로 흩어</b> 놓고 <b>📷 찍기</b>를 누르면 한 번에 셉니다.<br><b>쟁반 전체가 화면 안에</b> 들어오게 비추세요. 화면 가장자리·쟁반 밖은 세지 않습니다. 한 번에 한 가지 약만 세세요. <span class="small">(눌러서 닫기)</span></div>
 
 <div id="bottom">
   <div class="row">
     <button id="minus" aria-label="하나 빼기">−</button>
-    <button id="freeze">⏸ 고정</button>
+    <button id="freeze">📷 찍기</button>
     <button id="plus" aria-label="하나 더하기">+</button>
   </div>
   <div class="row">
@@ -77,39 +77,59 @@ function analyzePills(d, W, H, thr){
 }
 function analyzeOnce(d, W, H, thr, BS){
   const N = W * H;
-  // 1) 칸별 배경색 (칸 안의 중앙값)
-  const gx = Math.ceil(W / BS), gy = Math.ceil(H / BS), G = gx * gy;
-  const bR = new Float32Array(G), bG = new Float32Array(G), bB = new Float32Array(G);
-  const hR = new Uint32Array(256), hG = new Uint32Array(256), hB = new Uint32Array(256);
-  const med = (h, n) => { let c = 0, half = n / 2; for(let v = 0; v < 256; v++){ c += h[v]; if(c >= half) return v; } return 255; };
-  for(let by = 0; by < gy; by++) for(let bx = 0; bx < gx; bx++){
-    hR.fill(0); hG.fill(0); hB.fill(0); let n = 0;
-    const x1 = Math.min(W, (bx+1)*BS), y1 = Math.min(H, (by+1)*BS);
-    for(let y = by*BS; y < y1; y++) for(let x = bx*BS, p = (y*W + x)*4; x < x1; x++, p += 4){ hR[d[p]]++; hG[d[p+1]]++; hB[d[p+2]]++; n++; }
-    const k = by*gx + bx; bR[k] = med(hR, n); bG[k] = med(hG, n); bB[k] = med(hB, n);
+  // 1) 쟁반 색 = 화면 가운데에서 가장 흔한 색 (알약이 많이 깔려도 쟁반 색 한 가지가 가장 흔함)
+  const bins = new Uint32Array(4096);
+  for(let y = Math.floor(H*.15); y < Math.ceil(H*.85); y += 2) for(let x = Math.floor(W*.15); x < Math.ceil(W*.85); x += 2){
+    const p = (y*W + x)*4; bins[((d[p]>>4)<<8) | ((d[p+1]>>4)<<4) | (d[p+2]>>4)]++;
   }
-  // 쟁반 색 = 가운데 칸들의 중앙값
-  const cs = [];
-  for(let by = 0; by < gy; by++) for(let bx = 0; bx < gx; bx++){
-    const cx = (bx + .5) / gx, cy = (by + .5) / gy;
-    if(cx > .2 && cx < .8 && cy > .2 && cy < .8){ const k = by*gx + bx; cs.push([bR[k] + bG[k] + bB[k], k]); }
+  // 이웃 칸까지 더해 가장 많은 색 찾기 (조명 차이로 칸이 갈려도 안정적)
+  let best = 0, bestV = -1;
+  for(let k = 0; k < 4096; k++){
+    if(!bins[k]) continue;
+    const r = k >> 8, g = (k >> 4) & 15, b = k & 15; let v = 0;
+    for(let dr = -1; dr <= 1; dr++) for(let dg = -1; dg <= 1; dg++) for(let db = -1; db <= 1; db++){
+      const rr = r+dr, gg = g+dg, bb = b+db; if(rr < 0 || gg < 0 || bb < 0 || rr > 15 || gg > 15 || bb > 15) continue;
+      v += bins[(rr<<8)|(gg<<4)|bb];
+    }
+    if(v > bestV){ bestV = v; best = k; }
   }
-  cs.sort((a, b) => a[0] - b[0]);
-  const tk = cs.length ? cs[cs.length >> 1][1] : 0;
-  const TR = bR[tk], TG = bG[tk], TB = bB[tk], TS = TR + TG + TB + 1;
-  const TS2 = TS + 60;
-  const isTrayLike = k => {
-    const s = bR[k] + bG[k] + bB[k] + 1, ratio = s / TS, s2 = s + 60;
-    // 어두운 색에서 흔들리지 않게 +20씩 더해서 색감 비교
-    const chd = Math.abs((bR[k]+20)/s2 - (TR+20)/TS2) + Math.abs((bG[k]+20)/s2 - (TG+20)/TS2);
-    return chd < 0.07 && ratio > 0.35 && ratio < 1.25;
-  };
-  const tl = new Uint8Array(G); for(let k = 0; k < G; k++) tl[k] = isTrayLike(k) ? 1 : 0;
+  let TR = 0, TG = 0, TB = 0, tc = 0;
+  for(let y = Math.floor(H*.15); y < Math.ceil(H*.85); y += 2) for(let x = Math.floor(W*.15); x < Math.ceil(W*.85); x += 2){
+    const p = (y*W + x)*4;
+    if(Math.abs((d[p]>>4) - (best>>8)) <= 1 && Math.abs((d[p+1]>>4) - ((best>>4)&15)) <= 1 && Math.abs((d[p+2]>>4) - (best&15)) <= 1){ TR += d[p]; TG += d[p+1]; TB += d[p+2]; tc++; }
+  }
+  TR /= tc || 1; TG /= tc || 1; TB /= tc || 1;
+  const TS = TR + TG + TB + 1, TS2 = TS + 60;
+  // 쟁반처럼 보이는 픽셀: 쟁반과 색감이 같고 밝기가 그림자~조명 범위 안
   const pixTrayLike = i => {
     const p = i * 4, r = d[p], g = d[p+1], b = d[p+2], s = r + g + b + 1, ratio = s / TS, s2 = s + 60;
     const chd = Math.abs((r+20)/s2 - (TR+20)/TS2) + Math.abs((g+20)/s2 - (TG+20)/TS2);
     return chd < 0.08 && ratio > 0.25 && ratio < 1.25;
   };
+
+  // 2) 칸별 배경색 = 칸 안의 "쟁반처럼 보이는 픽셀"만의 중앙값
+  //    (알약이 칸을 거의 덮어도 남은 쟁반 틈으로 배경을 잡음)
+  const gx = Math.ceil(W / BS), gy = Math.ceil(H / BS), G = gx * gy;
+  const bR = new Float32Array(G), bG = new Float32Array(G), bB = new Float32Array(G), tl = new Uint8Array(G);
+  const hR = new Uint32Array(256), hG = new Uint32Array(256), hB = new Uint32Array(256);
+  const med = (h, n) => { let c = 0, half = n / 2; for(let v = 0; v < 256; v++){ c += h[v]; if(c >= half) return v; } return 255; };
+  for(let by = 0; by < gy; by++) for(let bx = 0; bx < gx; bx++){
+    hR.fill(0); hG.fill(0); hB.fill(0); let n = 0, all = 0;
+    const x1 = Math.min(W, (bx+1)*BS), y1 = Math.min(H, (by+1)*BS);
+    for(let y = by*BS; y < y1; y++) for(let x = bx*BS; x < x1; x++){
+      all++; const i = y*W + x; if(!pixTrayLike(i)) continue;
+      const p = i*4; hR[d[p]]++; hG[d[p+1]]++; hB[d[p+2]]++; n++;
+    }
+    const k = by*gx + bx;
+    if(n >= all * 0.08 && n >= 6){ bR[k] = med(hR, n); bG[k] = med(hG, n); bB[k] = med(hB, n); tl[k] = 1; }
+    else {
+      // 쟁반이 거의 안 보이는 칸(책상 등): 칸 전체 중앙값
+      hR.fill(0); hG.fill(0); hB.fill(0);
+      for(let y = by*BS; y < y1; y++) for(let x = bx*BS, p = (y*W + x)*4; x < x1; x++, p += 4){ hR[d[p]]++; hG[d[p+1]]++; hB[d[p+2]]++; }
+      bR[k] = med(hR, all); bG[k] = med(hG, all); bB[k] = med(hB, all);
+    }
+  }
+  const isTrayLike = k => tl[k] === 1;
   const blockOf = (x, y) => Math.min(gy-1, (y / BS) | 0) * gx + Math.min(gx-1, (x / BS) | 0);
   // 알약 둘레를 한 바퀴 살펴서, 둘레가 쟁반(또는 다른 알약)이면 셈
   // → 쟁반 테두리·책상 위 물체는 제외, 벽 가까이 놓인 알약은 셈
@@ -254,7 +274,7 @@ function analyzeOnce(d, W, H, thr, BS){
   //  → 알약에 붙은 쟁반 벽·그림자·테두리 줄이 떨어져 나가고, 회색 쟁반 구조물은 빠짐
   const singles = res.blobs.filter(b => !b.off && !b.edge && b.n === 1);
   if(singles.length >= 2){
-    const ids = new Set(singles.map(b => b.id));
+    const ids = new Set(singles.map(b => b.id)), P1lab = res.lab;
     const cnt = new Uint32Array(512), sr = new Float64Array(512), sg = new Float64Array(512), sb = new Float64Array(512);
     let tot = 0;
     for(let i = 0; i < N; i++) if(ids.has(res.lab[i])){
@@ -272,6 +292,33 @@ function analyzeOnce(d, W, H, thr, BS){
       for(const c of pal){ const dr = d[p]-c[0], dg = d[p+1]-c[1], db = d[p+2]-c[2]; if(dr*dr + dg*dg + db*db <= PT2){ m2[i] = 1; break; } }
     }
     res = segment(m2, false);
+
+    // 색 구성 검사: 알약 색들의 비율이 기준 알약과 크게 다른 덩어리(흰 책상 그림자 등)는 제외
+    //  예) 주황+흰 캡슐인데 흰색만 있는 덩어리 → 책상·종이일 가능성
+    const P = pal.length, nearest = p => {
+      let bi = -1, bd = PT2;
+      for(let c = 0; c < P; c++){ const dr = d[p]-pal[c][0], dg = d[p+1]-pal[c][1], db = d[p+2]-pal[c][2], dd = dr*dr + dg*dg + db*db; if(dd <= bd){ bd = dd; bi = c; } }
+      return bi;
+    };
+    const ref = new Float64Array(P); let refN = 0;
+    for(let i = 0; i < N; i++) if(ids.has(P1lab[i])){ const c = nearest(i*4); if(c >= 0){ ref[c]++; refN++; } }
+    const hist = new Map();
+    for(let i = 0; i < N; i++){ const id = res.lab[i]; if(id <= 0) continue; const c = nearest(i*4); if(c < 0) continue;
+      let h = hist.get(id); if(!h){ h = new Float64Array(P + 1); hist.set(id, h); } h[c]++; h[P]++; }
+    for(const b of res.blobs){
+      if(b.off || b.area < 1.5 * res.unit) continue;   // 큰 덩어리만 검사 (반쯤 가려진 캡슐은 그대로 셈)
+      const h = hist.get(b.id); if(!h || !refN) continue;
+      let l1 = 0; for(let c = 0; c < P; c++) l1 += Math.abs(h[c] / h[P] - ref[c] / refN);
+      if(l1 > 1.0) b.off = true;
+    }
+    // 다시 한 알 크기와 개수 계산
+    const ar = res.blobs.filter(b => !b.off).map(b => b.area).sort((a, b) => a - b);
+    let u = 0;
+    if(ar.length){ const m0 = ar[ar.length >> 1]; const core = ar.filter(a => a >= 0.4*m0); u = core[core.length >> 1];
+      const sg = core.filter(a => a >= 0.6*u && a <= 1.5*u); if(sg.length) u = sg.reduce((s, a) => s + a, 0) / sg.length; }
+    let cnt2 = 0;
+    for(const b of res.blobs){ b.n = 0; if(b.off) continue; if(b.area < 0.4 * u) continue; b.n = b.area < 1.55 * u ? 1 : Math.round(b.area / u); cnt2 += b.n; }
+    res.unit = u; res.count = cnt2;
   }
   const { blobs, unit, count } = res;
   return { blobs, unit, count, tray: [TR, TG, TB], BS };
@@ -298,7 +345,7 @@ const hc = document.createElement("canvas"), hctx = hc.getContext("2d", { willRe
 let crop = { sx: 0, sy: 0, cw: 1, ch: 1, PW: 1, PH: 1 };
 
 $("#sens").value = 140 - thr; // 오른쪽으로 갈수록 민감
-$("#sens").oninput = e => { thr = 140 - (+e.target.value); lsSet("pc.thr3", thr); hist = []; if(frozen) analyzeSnap(); };
+$("#sens").oninput = e => { thr = 140 - (+e.target.value); lsSet("pc.thr3", thr); if(frozen && result) analyzeSnap(); };
 $("#tip").onclick = () => { $("#tip").classList.add("hidden"); lsSet("pc.tipSeen", true); };
 if(lsGet("pc.tipSeen", false)) $("#tip").classList.add("hidden");
 
@@ -338,7 +385,7 @@ async function startCam(){
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").classList.remove("hidden"); }catch(e){}
     $("#msg").classList.add("hidden");
     resize();
-    if(!frozen) $("#status").textContent = "실시간으로 세는 중";
+    if(!frozen) $("#status").textContent = READY;
   }catch(err){
     const denied = err && (err.name === "NotAllowedError" || err.name === "SecurityError");
     showMsg(denied
@@ -356,19 +403,6 @@ $("#torch").onclick = async () => {
   $("#torch").style.background = torchOn ? "#ca8a04" : "";
 };
 
-/* ----- 실시간 분석 ----- */
-function analyzeFrame(){
-  if(frozen || !video.videoWidth) return;
-  if(crop.PW <= 1) calcCrop();
-  pctx.drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, crop.PW, crop.PH);
-  const img = pctx.getImageData(0, 0, crop.PW, crop.PH);
-  result = analyzePills(img.data, crop.PW, crop.PH, thr); result.W = crop.PW;
-  hist.push(result.count); if(hist.length > 5) hist.shift();
-  const sorted = [...hist].sort((a, b) => a - b);
-  setCount(sorted[Math.floor(sorted.length / 2)]);
-}
-setInterval(analyzeFrame, 300);
-
 function analyzeSnap(){
   // 고정할 때는 두 배 해상도로 정밀하게
   const img = hctx.getImageData(0, 0, hc.width, hc.height);
@@ -385,27 +419,40 @@ function updateFrozenCount(){ setCount(frozenCount()); }
 function setCount(n){ $("#count").innerHTML = `${n}<small>개</small>`; }
 
 /* ----- 고정 / 수정 ----- */
+const READY = "쟁반을 비추고 📷 찍기를 누르세요";
+function setEditButtons(on){ $("#plus").style.visibility = $("#minus").style.visibility = on ? "visible" : "hidden"; }
+setEditButtons(false);
+// 유료 앱처럼: 찍는 순간 한 번에 세고 결과를 고정해서 보여 줌 (실시간 표시 없음)
 $("#freeze").onclick = () => {
   if(!frozen){
     if(!video.videoWidth) return;
-    frozen = true; adds = []; adj = 0;
+    frozen = true; adds = []; adj = 0; result = null;
     snap.width = view.width; snap.height = view.height;
     sctx.drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, snap.width, snap.height);
     hc.width = crop.PW * 2; hc.height = crop.PH * 2;
     hctx.drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, hc.width, hc.height);
-    result = null; analyzeSnap();
     $("#tip").classList.add("hidden");
-    $("#freeze").textContent = "▶ 다시 세기"; $("#freeze").classList.add("on");
-    $("#status").textContent = "고정됨 · 잘못 센 곳을 눌러 빼기, 빈 곳을 눌러 더하기";
+    $("#count").innerHTML = "…";
+    $("#status").textContent = "세는 중…";
+    $("#freeze").disabled = true;
     try{ navigator.vibrate && navigator.vibrate(30); }catch(e){}
+    setTimeout(() => {   // 화면이 먼저 멈춘 뒤 계산
+      analyzeSnap();
+      $("#freeze").disabled = false;
+      $("#freeze").textContent = "↺ 다시 찍기"; $("#freeze").classList.add("on");
+      $("#status").textContent = "잘못 센 곳을 눌러 빼기, 빈 곳을 눌러 더하기";
+      setEditButtons(true);
+    }, 40);
   } else {
-    frozen = false; adds = []; adj = 0; hist = [];
-    $("#freeze").textContent = "⏸ 고정"; $("#freeze").classList.remove("on");
-    $("#status").textContent = "실시간으로 세는 중";
+    frozen = false; adds = []; adj = 0; result = null;
+    $("#count").innerHTML = "–<small>개</small>";
+    $("#freeze").textContent = "📷 찍기"; $("#freeze").classList.remove("on");
+    $("#status").textContent = READY;
+    setEditButtons(false);
   }
 };
-$("#plus").onclick = () => { if(!frozen) $("#freeze").click(); adj++; updateFrozenCount(); };
-$("#minus").onclick = () => { if(!frozen) $("#freeze").click(); adj--; updateFrozenCount(); };
+$("#plus").onclick = () => { if(!frozen || !result) return; adj++; updateFrozenCount(); };
+$("#minus").onclick = () => { if(!frozen || !result) return; adj--; updateFrozenCount(); };
 
 function nearestBlob(x, y, minR){
   if(!result) return null;
