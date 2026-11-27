@@ -39,7 +39,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   <div id="count">–<small>개</small></div>
   <div id="status">카메라 켜는 중…</div>
 </div>
-<div id="tip">단색 쟁반 위에 알약을 <b>한 층으로 흩어</b> 놓고 <b>⏸ 고정</b>을 누르면 정밀하게 셉니다.<br>쟁반 테두리에 붙은 알약과 쟁반 밖 물건은 세지 않습니다. 한 번에 한 가지 약만 세세요. <span class="small">(눌러서 닫기)</span></div>
+<div id="tip">단색 쟁반 위에 알약을 <b>한 층으로 흩어</b> 놓고 <b>⏸ 고정</b>을 누르면 정밀하게 셉니다.<br><b>쟁반 전체가 화면 안에</b> 들어오게 비추세요. 화면 가장자리·쟁반 밖은 세지 않습니다. 한 번에 한 가지 약만 세세요. <span class="small">(눌러서 닫기)</span></div>
 
 <div id="bottom">
   <div class="row">
@@ -49,7 +49,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
   <div class="row">
     <span class="small">감도</span>
-    <input type="range" id="sens" min="30" max="110" step="1">
+    <input type="range" id="sens" min="50" max="110" step="1">
     <button id="torch" class="hidden" aria-label="플래시">🔦</button>
   </div>
 </div>
@@ -102,21 +102,30 @@ function analyzeOnce(d, W, H, thr, BS){
     const s = bR[k] + bG[k] + bB[k] + 1, ratio = s / TS, s2 = s + 60;
     // 어두운 색에서 흔들리지 않게 +20씩 더해서 색감 비교
     const chd = Math.abs((bR[k]+20)/s2 - (TR+20)/TS2) + Math.abs((bG[k]+20)/s2 - (TG+20)/TS2);
-    return chd < 0.07 && ratio > 0.45 && ratio < 1.35;
+    return chd < 0.07 && ratio > 0.35 && ratio < 1.25;
+  };
+  const tl = new Uint8Array(G); for(let k = 0; k < G; k++) tl[k] = isTrayLike(k) ? 1 : 0;
+  const pixTrayLike = i => {
+    const p = i * 4, r = d[p], g = d[p+1], b = d[p+2], s = r + g + b + 1, ratio = s / TS, s2 = s + 60;
+    const chd = Math.abs((r+20)/s2 - (TR+20)/TS2) + Math.abs((g+20)/s2 - (TG+20)/TS2);
+    return chd < 0.08 && ratio > 0.25 && ratio < 1.25;
   };
   const blockOf = (x, y) => Math.min(gy-1, (y / BS) | 0) * gx + Math.min(gx-1, (x / BS) | 0);
   // 알약 둘레를 한 바퀴 살펴서, 둘레가 쟁반(또는 다른 알약)이면 셈
   // → 쟁반 테두리·책상 위 물체는 제외, 벽 가까이 놓인 알약은 셈
-  const ringOK = (cx, cy, area, mm) => {
-    const r = Math.sqrt(area / Math.PI), R = Math.max(r * 1.7, r + 3);
-    let bad = 0; const K = 24;
+  const ringOK = (cx, cy, bw, bh, mm) => {
+    // 덩어리를 감싸는 타원 둘레 (붙은 알약처럼 길쭉해도 맞게)
+    const rx = bw / 2, ry = bh / 2, pad = Math.max(3, Math.min(rx, ry) * 0.5);
+    const RX = rx + pad, RY = ry + pad;
+    let bad = 0; const K = 28;
     for(let j = 0; j < K; j++){
-      const a = j / K * Math.PI * 2, x = Math.round(cx + R * Math.cos(a)), y = Math.round(cy + R * Math.sin(a));
+      const a = j / K * Math.PI * 2, x = Math.round(cx + RX * Math.cos(a)), y = Math.round(cy + RY * Math.sin(a));
       if(x < 0 || y < 0 || x >= W || y >= H){ bad++; continue; }
-      if(mm[y*W + x]) continue;               // 이웃 알약
-      if(!isTrayLike(blockOf(x, y))) bad++;   // 쟁반이 아닌 곳
+      const i = y*W + x;
+      if(mm[i]) continue;                     // 이웃 알약
+      if(!pixTrayLike(i)) bad++;              // 쟁반이 아닌 곳(책상·테두리 밖)
     }
-    return bad <= K * 0.2;
+    return bad <= K * 0.3;
   };
 
   // 2) 주변 칸들의 배경색 어느 것과도 다르면 알약
@@ -129,9 +138,12 @@ function analyzeOnce(d, W, H, thr, BS){
       const bx = Math.min(gx-1, (x / BS) | 0);
       const r = d[p], g = d[p+1], b = d[p+2];
       let best = Infinity;
+      const useAll = !tl[by*gx + bx];
       for(let yy = Math.max(0, by-1); yy <= Math.min(gy-1, by+1) && best >= t2; yy++)
         for(let xx = Math.max(0, bx-1); xx <= Math.min(gx-1, bx+1); xx++){
-          const k = yy*gx + xx, dr = r - bR[k], dg = g - bG[k], db = b - bB[k];
+          const k = yy*gx + xx;
+          if(!useAll && !tl[k]) continue;   // 쟁반 칸 옆의 책상 칸 색과는 비교하지 않음 (흰 알약을 책상으로 착각 방지)
+          const dr = r - bR[k], dg = g - bG[k], db = b - bB[k];
           const dd = dr*dr + dg*dg + db*db; if(dd < best){ best = dd; if(best < t2) break; }
         }
       if(best >= t2){ m[y*W + x] = 1; dist[y*W + x] = best; }
@@ -145,70 +157,123 @@ function analyzeOnce(d, W, H, thr, BS){
   for(let y = 1; y < H-1; y++) for(let x = 1; x < W-1; x++){ const i = y*W + x; o[i] = t[i] | t[i-1] | t[i+1] | t[i-W] | t[i+W]; }
   m = o;
 
-  // 4) 알약 안의 작은 빈 곳(캡슐 반사광)만 메우기
-  const lab = new Int32Array(N), st = new Int32Array(N);
-  const holeMax = Math.max(30, N * 0.0015);
-  for(let s0 = 0; s0 < N; s0++){
-    if(m[s0] || lab[s0]) continue;
-    let sp = 0, cnt = 0, touch = false; const list = [];
-    lab[s0] = -1; st[sp++] = s0;
-    while(sp){
-      const i = st[--sp], x = i % W, y = (i / W) | 0; cnt++;
-      if(cnt <= holeMax) list.push(i);
-      if(x === 0 || y === 0 || x === W-1 || y === H-1) touch = true;
-      if(x > 0 && !m[i-1] && !lab[i-1]){ lab[i-1] = -1; st[sp++] = i-1; }
-      if(x < W-1 && !m[i+1] && !lab[i+1]){ lab[i+1] = -1; st[sp++] = i+1; }
-      if(y > 0 && !m[i-W] && !lab[i-W]){ lab[i-W] = -1; st[sp++] = i-W; }
-      if(y < H-1 && !m[i+W] && !lab[i+W]){ lab[i+W] = -1; st[sp++] = i+W; }
+  const st = new Int32Array(N);
+  // 가는 틈 메우기(닫힘 연산): 두 가지 색 캡슐의 이음매처럼, 두 색이 섞여 쟁반 색과 비슷해진 1~2픽셀 줄을 메움
+  const closeR = Math.max(1, Math.round(Math.min(W, H) / 250));
+  const closeMask = src => {
+    let a = src.slice(), b = new Uint8Array(N);
+    for(let k = 0; k < closeR; k++){ // 팽창
+      b.fill(0);
+      for(let y = 0; y < H; y++) for(let x = 0; x < W; x++){ const i = y*W + x;
+        b[i] = a[i] | (x > 0 && a[i-1]) | (x < W-1 && a[i+1]) | (y > 0 && a[i-W]) | (y < H-1 && a[i+W]); }
+      [a, b] = [b, a];
     }
-    if(!touch && cnt <= holeMax) for(const i of list) m[i] = 1;
-  }
-
-  // 5) 덩어리 나누기
-  lab.fill(0);
-  const blobs = [];
-  const minArea = Math.max(8, N * 0.00008);
-  for(let s0 = 0; s0 < N; s0++){
-    if(!m[s0] || lab[s0]) continue;
-    const id = blobs.length + 1; lab[s0] = id; let sp = 0; st[sp++] = s0;
-    let area = 0, sx = 0, sy = 0, edge = false, x0 = W, x1 = 0, y0 = H, y1 = 0, peak = 0;
-    while(sp){
-      const i = st[--sp], x = i % W, y = (i / W) | 0;
-      area++; sx += x; sy += y; if(dist[i] > peak) peak = dist[i];
-      if(x < x0) x0 = x; if(x > x1) x1 = x; if(y < y0) y0 = y; if(y > y1) y1 = y;
-      if(x === 0 || y === 0 || x === W-1 || y === H-1) edge = true;
-      if(x > 0 && m[i-1] && !lab[i-1]){ lab[i-1] = id; st[sp++] = i-1; }
-      if(x < W-1 && m[i+1] && !lab[i+1]){ lab[i+1] = id; st[sp++] = i+1; }
-      if(y > 0 && m[i-W] && !lab[i-W]){ lab[i-W] = id; st[sp++] = i-W; }
-      if(y < H-1 && m[i+W] && !lab[i+W]){ lab[i+W] = id; st[sp++] = i+W; }
+    for(let k = 0; k < closeR; k++){ // 침식
+      b.fill(0);
+      for(let y = 0; y < H; y++) for(let x = 0; x < W; x++){ const i = y*W + x;
+        b[i] = a[i] & (x === 0 || a[i-1]) & (x === W-1 || a[i+1]) & (y === 0 || a[i-W]) & (y === H-1 || a[i+W]); }
+      [a, b] = [b, a];
     }
-    if(area < minArea) continue;
-    const cx = sx / area, cy = sy / area;
-    const fill = area / ((x1 - x0 + 1) * (y1 - y0 + 1));
-    // 쟁반 밖(책상 등)이거나, 선·테두리처럼 속이 빈 모양이면 세지 않음
-    const bw = x1 - x0 + 1, bh = y1 - y0 + 1, aspect = Math.max(bw, bh) / Math.min(bw, bh);
-    // 대비가 약한 덩어리(쟁반 벽 그라데이션 등)는 제외
-    const off = !ringOK(cx, cy, area, m) || fill < 0.3 || aspect > 4 || peak < 2.25 * t2;
-    blobs.push({ x: cx, y: cy, area, edge, off, n: 0 });
-  }
+    return a;
+  };
+  const segment = (m0, usePeak) => {
+    const m = closeMask(m0);
+    // 4) 알약 안의 작은 빈 곳(캡슐 반사광)만 메우기
+    const lab = new Int32Array(N);
+    const holeMax = Math.max(30, N * 0.0015);
+    for(let s0 = 0; s0 < N; s0++){
+      if(m[s0] || lab[s0]) continue;
+      let sp = 0, cnt = 0, touch = false; const list = [];
+      lab[s0] = -1; st[sp++] = s0;
+      while(sp){
+        const i = st[--sp], x = i % W, y = (i / W) | 0; cnt++;
+        if(cnt <= holeMax) list.push(i);
+        if(x === 0 || y === 0 || x === W-1 || y === H-1) touch = true;
+        if(x > 0 && !m[i-1] && !lab[i-1]){ lab[i-1] = -1; st[sp++] = i-1; }
+        if(x < W-1 && !m[i+1] && !lab[i+1]){ lab[i+1] = -1; st[sp++] = i+1; }
+        if(y > 0 && !m[i-W] && !lab[i-W]){ lab[i-W] = -1; st[sp++] = i-W; }
+        if(y < H-1 && !m[i+W] && !lab[i+W]){ lab[i+W] = -1; st[sp++] = i+W; }
+      }
+      if(!touch && cnt <= holeMax) for(const i of list) m[i] = 1;
+    }
 
-  // 6) 한 알 크기 = 덩어리 크기의 중앙값 → 큰 덩어리는 나눠 셈
-  const areas = blobs.filter(b => !b.edge && !b.off).map(b => b.area).sort((a, b) => a - b);
-  let unit = 0;
-  if(areas.length){
-    const m0 = areas[areas.length >> 1];
-    const core = areas.filter(a => a >= 0.4*m0);
-    unit = core[core.length >> 1];
-    const singles = core.filter(a => a >= 0.6*unit && a <= 1.5*unit);
-    if(singles.length) unit = singles.reduce((s, a) => s + a, 0) / singles.length;
+    // 5) 덩어리 나누기
+    lab.fill(0);
+    const blobs = [];
+    const minArea = Math.max(8, N * 0.00008);
+    for(let s0 = 0; s0 < N; s0++){
+      if(!m[s0] || lab[s0]) continue;
+      const id = blobs.length + 1; lab[s0] = id; let sp = 0; st[sp++] = s0;
+      let area = 0, sx = 0, sy = 0, edge = false, x0 = W, x1 = 0, y0 = H, y1 = 0, peak = 0;
+      while(sp){
+        const i = st[--sp], x = i % W, y = (i / W) | 0;
+        area++; sx += x; sy += y; if(dist[i] > peak) peak = dist[i];
+        if(x < x0) x0 = x; if(x > x1) x1 = x; if(y < y0) y0 = y; if(y > y1) y1 = y;
+        if(x === 0 || y === 0 || x === W-1 || y === H-1) edge = true;
+        if(x > 0 && m[i-1] && !lab[i-1]){ lab[i-1] = id; st[sp++] = i-1; }
+        if(x < W-1 && m[i+1] && !lab[i+1]){ lab[i+1] = id; st[sp++] = i+1; }
+        if(y > 0 && m[i-W] && !lab[i-W]){ lab[i-W] = id; st[sp++] = i-W; }
+        if(y < H-1 && m[i+W] && !lab[i+W]){ lab[i+W] = id; st[sp++] = i+W; }
+      }
+      if(area < minArea) continue;
+      const cx = sx / area, cy = sy / area;
+      const fill = area / ((x1 - x0 + 1) * (y1 - y0 + 1));
+      // 쟁반 밖(책상 등)이거나, 선·테두리처럼 속이 빈 모양이면 세지 않음
+      const bw = x1 - x0 + 1, bh = y1 - y0 + 1, aspect = Math.max(bw, bh) / Math.min(bw, bh);
+      // 대비가 약한 덩어리(쟁반 벽 그라데이션 등)는 제외
+      // 화면 가장자리 7% 안쪽 띠(쟁반 귀퉁이·주둥이 자리)는 세지 않음
+      const nearFrame = cx < W * 0.07 || cx > W * 0.93 || cy < H * 0.07 || cy > H * 0.93;
+      const off = nearFrame || !ringOK((x0 + x1) / 2, (y0 + y1) / 2, bw, bh, m) || fill < 0.3 || aspect > 4 || (usePeak && peak < 2.25 * t2);
+      blobs.push({ id, x: cx, y: cy, area, edge, off, n: 0 });
+    }
+
+    // 6) 한 알 크기 = 덩어리 크기의 중앙값 → 큰 덩어리는 나눠 셈
+    const areas = blobs.filter(b => !b.edge && !b.off).map(b => b.area).sort((a, b) => a - b);
+    let unit = 0;
+    if(areas.length){
+      const m0 = areas[areas.length >> 1];
+      const core = areas.filter(a => a >= 0.4*m0);
+      unit = core[core.length >> 1];
+      const singles = core.filter(a => a >= 0.6*unit && a <= 1.5*unit);
+      if(singles.length) unit = singles.reduce((s, a) => s + a, 0) / singles.length;
+    }
+    let count = 0;
+    for(const b of blobs){
+      if(b.edge || b.off) continue;
+      if(b.area < 0.4 * unit){ b.n = 0; continue; }
+      b.n = b.area < 1.55 * unit ? 1 : Math.round(b.area / unit);
+      count += b.n;
+    }
+    return { blobs, unit, count, lab };
+  };
+
+  // 1차: 배경과 다른 곳을 모두 찾아 셈
+  let res = segment(m, true);
+
+  // 2차: 1차에서 확실한 한 알짜리들의 색(알약 색)만 남겨 다시 셈
+  //  → 알약에 붙은 쟁반 벽·그림자·테두리 줄이 떨어져 나가고, 회색 쟁반 구조물은 빠짐
+  const singles = res.blobs.filter(b => !b.off && !b.edge && b.n === 1);
+  if(singles.length >= 2){
+    const ids = new Set(singles.map(b => b.id));
+    const cnt = new Uint32Array(512), sr = new Float64Array(512), sg = new Float64Array(512), sb = new Float64Array(512);
+    let tot = 0;
+    for(let i = 0; i < N; i++) if(ids.has(res.lab[i])){
+      const p = i*4, k = ((d[p]>>5)<<6) | ((d[p+1]>>5)<<3) | (d[p+2]>>5);
+      cnt[k]++; sr[k] += d[p]; sg[k] += d[p+1]; sb[k] += d[p+2]; tot++;
+    }
+    const order = [...cnt.keys()].filter(k => cnt[k]).sort((x, y) => cnt[y] - cnt[x]);
+    const pal = []; let acc = 0;
+    for(const k of order){ pal.push([sr[k]/cnt[k], sg[k]/cnt[k], sb[k]/cnt[k]]); acc += cnt[k]; if(acc >= tot * 0.85 || pal.length >= 8) break; }
+    const PT = Math.max(40, thr * 0.8), PT2 = PT * PT;
+    const m2 = new Uint8Array(N);
+    for(let i = 0; i < N; i++){
+      if(!m[i]) continue;
+      const p = i*4;
+      for(const c of pal){ const dr = d[p]-c[0], dg = d[p+1]-c[1], db = d[p+2]-c[2]; if(dr*dr + dg*dg + db*db <= PT2){ m2[i] = 1; break; } }
+    }
+    res = segment(m2, false);
   }
-  let count = 0;
-  for(const b of blobs){
-    if(b.edge || b.off) continue;
-    if(b.area < 0.35 * unit){ b.n = 0; continue; }
-    b.n = b.area < 1.55 * unit ? 1 : Math.round(b.area / unit);
-    count += b.n;
-  }
+  const { blobs, unit, count } = res;
   return { blobs, unit, count, tray: [TR, TG, TB], BS };
 }
 if(typeof module !== "undefined") module.exports = { analyzePills };
@@ -228,12 +293,12 @@ function lsSet(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e)
 let stream = null, track = null, torchOn = false;
 let frozen = false, result = null, hist = [];
 let adds = [], adj = 0;            // 고정 상태에서 손으로 고친 것
-let thr = Math.min(110, Math.max(30, lsGet("pc.thr2", 55)));
+let thr = Math.min(90, Math.max(30, lsGet("pc.thr3", 55)));
 const hc = document.createElement("canvas"), hctx = hc.getContext("2d", { willReadFrequently: true });
 let crop = { sx: 0, sy: 0, cw: 1, ch: 1, PW: 1, PH: 1 };
 
 $("#sens").value = 140 - thr; // 오른쪽으로 갈수록 민감
-$("#sens").oninput = e => { thr = 140 - (+e.target.value); lsSet("pc.thr2", thr); hist = []; if(frozen) analyzeSnap(); };
+$("#sens").oninput = e => { thr = 140 - (+e.target.value); lsSet("pc.thr3", thr); hist = []; if(frozen) analyzeSnap(); };
 $("#tip").onclick = () => { $("#tip").classList.add("hidden"); lsSet("pc.tipSeen", true); };
 if(lsGet("pc.tipSeen", false)) $("#tip").classList.add("hidden");
 
@@ -251,7 +316,7 @@ function calcCrop(){
   let cw, ch, sx, sy;
   if(va > a){ ch = vh; cw = vh * a; sx = (vw - cw) / 2; sy = 0; }
   else { cw = vw; ch = vw / a; sx = 0; sy = (vh - ch) / 2; }
-  const L = 420;
+  const L = 640;
   let PW, PH;
   if(cw >= ch){ PW = L; PH = Math.round(L * ch / cw); } else { PH = L; PW = Math.round(L * cw / ch); }
   crop = { sx, sy, cw, ch, PW, PH };
@@ -302,7 +367,7 @@ function analyzeFrame(){
   const sorted = [...hist].sort((a, b) => a - b);
   setCount(sorted[Math.floor(sorted.length / 2)]);
 }
-setInterval(analyzeFrame, 220);
+setInterval(analyzeFrame, 300);
 
 function analyzeSnap(){
   // 고정할 때는 두 배 해상도로 정밀하게
