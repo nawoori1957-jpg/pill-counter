@@ -104,15 +104,19 @@ function analyzeOnce(d, W, H, thr, BS){
     const chd = Math.abs((bR[k]+20)/s2 - (TR+20)/TS2) + Math.abs((bG[k]+20)/s2 - (TG+20)/TS2);
     return chd < 0.07 && ratio > 0.45 && ratio < 1.35;
   };
-  // 알약 주변(상하좌우 칸)까지 모두 쟁반이어야 셈 → 쟁반 테두리·책상 물체 제외
-  const inTray = (cx, cy) => {
-    const bx = Math.min(gx-1, (cx / BS) | 0), by = Math.min(gy-1, (cy / BS) | 0);
-    for(const [dx, dy] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]){
-      const xx = bx + dx, yy = by + dy;
-      if(xx < 0 || yy < 0 || xx >= gx || yy >= gy) continue;
-      if(!isTrayLike(yy*gx + xx)) return false;
+  const blockOf = (x, y) => Math.min(gy-1, (y / BS) | 0) * gx + Math.min(gx-1, (x / BS) | 0);
+  // 알약 둘레를 한 바퀴 살펴서, 둘레가 쟁반(또는 다른 알약)이면 셈
+  // → 쟁반 테두리·책상 위 물체는 제외, 벽 가까이 놓인 알약은 셈
+  const ringOK = (cx, cy, area, mm) => {
+    const r = Math.sqrt(area / Math.PI), R = Math.max(r * 1.7, r + 3);
+    let bad = 0; const K = 24;
+    for(let j = 0; j < K; j++){
+      const a = j / K * Math.PI * 2, x = Math.round(cx + R * Math.cos(a)), y = Math.round(cy + R * Math.sin(a));
+      if(x < 0 || y < 0 || x >= W || y >= H){ bad++; continue; }
+      if(mm[y*W + x]) continue;               // 이웃 알약
+      if(!isTrayLike(blockOf(x, y))) bad++;   // 쟁반이 아닌 곳
     }
-    return true;
+    return bad <= K * 0.2;
   };
 
   // 2) 주변 칸들의 배경색 어느 것과도 다르면 알약
@@ -184,7 +188,7 @@ function analyzeOnce(d, W, H, thr, BS){
     // 쟁반 밖(책상 등)이거나, 선·테두리처럼 속이 빈 모양이면 세지 않음
     const bw = x1 - x0 + 1, bh = y1 - y0 + 1, aspect = Math.max(bw, bh) / Math.min(bw, bh);
     // 대비가 약한 덩어리(쟁반 벽 그라데이션 등)는 제외
-    const off = !inTray(cx, cy) || fill < 0.3 || aspect > 4 || peak < 2.25 * t2;
+    const off = !ringOK(cx, cy, area, m) || fill < 0.3 || aspect > 4 || peak < 2.25 * t2;
     blobs.push({ x: cx, y: cy, area, edge, off, n: 0 });
   }
 
@@ -384,10 +388,14 @@ function draw(){
       vctx.strokeStyle = "#ef4444"; vctx.beginPath();
       vctx.moveTo(X - r, Y - r); vctx.lineTo(X + r, Y + r); vctx.moveTo(X + r, Y - r); vctx.lineTo(X - r, Y + r); vctx.stroke(); continue;
     }
-    const multi = b.n > 1;
-    vctx.fillStyle = multi ? "rgba(234,88,12,.85)" : "rgba(22,163,74,.8)";
-    vctx.beginPath(); vctx.arc(X, Y, multi ? Math.max(r, 14*dpr) : r, 0, 7); vctx.fill();
-    if(multi){ vctx.fillStyle = "#fff"; vctx.font = `700 ${15*dpr}px system-ui`; vctx.fillText(b.n, X, Y); }
+    // 알약이 가려지지 않게 테두리 원 + 작은 점으로 표시
+    const multi = b.n > 1, rr = Math.max(Math.sqrt(b.area / Math.PI) * sc * 1.15, 8 * dpr);
+    vctx.strokeStyle = multi ? "#f97316" : "#22c55e"; vctx.lineWidth = 3 * dpr;
+    vctx.beginPath(); vctx.arc(X, Y, rr, 0, 7); vctx.stroke();
+    if(multi){
+      vctx.fillStyle = "rgba(234,88,12,.9)"; vctx.beginPath(); vctx.arc(X + rr, Y - rr, 11*dpr, 0, 7); vctx.fill();
+      vctx.fillStyle = "#fff"; vctx.font = `700 ${14*dpr}px system-ui`; vctx.fillText(b.n, X + rr, Y - rr);
+    } else { vctx.fillStyle = "#22c55e"; vctx.beginPath(); vctx.arc(X, Y, 2.5*dpr, 0, 7); vctx.fill(); }
   }
   for(const a of adds){
     const X = a.x * sc, Y = a.y * sc;
