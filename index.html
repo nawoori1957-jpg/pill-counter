@@ -54,7 +54,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v13</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v14</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -513,20 +513,21 @@ async function analyzeSnap(){
     // AI 모델로 알약 하나하나 찾기 (감도 막대 → 확신 기준)
     const conf = 0.25 + (thr - 30) / 60 * 0.35;   // 보통 감도 ≈ 0.4
     // 브라우저의 고품질 축소로 모델 크기 캔버스에 미리 맞춤 (축소 품질이 정확도에 영향)
-    const MW = PillAI.MW, MH = PillAI.MH, s = Math.min(MW / hc.width, MH / hc.height);
-    const nw = Math.round(hc.width * s), nh = Math.round(hc.height * s), ox = Math.floor((MW - nw) / 2), oy = Math.floor((MH - nh) / 2);
+    // 화면의 쟁반 틀 안만 잘라서 AI에 넣음 → 틀 밖(책상·펜·가위)은 아예 보지 않음
+    const G = guideRect(hc.width, hc.height);
+    const MW = PillAI.MW, MH = PillAI.MH, s = Math.min(MW / G.w, MH / G.h);
+    const nw = Math.round(G.w * s), nh = Math.round(G.h * s), ox = Math.floor((MW - nw) / 2), oy = Math.floor((MH - nh) / 2);
     const mc = document.createElement("canvas"); mc.width = MW; mc.height = MH;
     const mctx = mc.getContext("2d", { willReadFrequently: true });
     mctx.fillStyle = "rgb(114,114,114)"; mctx.fillRect(0, 0, MW, MH);
     mctx.imageSmoothingEnabled = true; mctx.imageSmoothingQuality = "high";
-    mctx.drawImage(hc, ox, oy, nw, nh);
+    mctx.drawImage(hc, G.x, G.y, G.w, G.h, ox, oy, nw, nh);
     const md = mctx.getImageData(0, 0, MW, MH).data;
     const r = await PillAI.detect(md, MW, MH, conf);
-    r.blobs = trayFilter(r.blobs, md, MW, MH);   // 쟁반 밖(책상 위 펜·가위 등) 제외
+    // 알약 중심이 틀 안에 있는 것만
+    r.blobs = r.blobs.filter(b => b.x >= ox && b.x <= ox + nw && b.y >= oy && b.y <= oy + nh);
+    for(const b of r.blobs){ b.x = (b.x - ox) / s + G.x; b.y = (b.y - oy) / s + G.y; b.w /= s; b.h /= s; b.area /= s * s; }
     r.count = r.blobs.length;
-    for(const b of r.blobs){ b.x = (b.x - ox) / s; b.y = (b.y - oy) / s; b.w /= s; b.h /= s; b.area /= s * s; }
-    const mx = hc.width * 0.05, my = hc.height * 0.05;   // 화면 가장자리(쟁반 밖 종이·모서리)는 제외
-    r.blobs = r.blobs.filter(b => b.x > mx && b.x < hc.width - mx && b.y > my && b.y < hc.height - my);
     result = r;
   } else {
     result = analyzePills(img.data, hc.width, hc.height, thr);   // 모델이 없으면 예전 방식
@@ -603,11 +604,31 @@ view.addEventListener("pointerdown", e => {
 });
 
 /* ----- 그리기 ----- */
+// 쟁반 틀: 화면 가운데 정사각형 (가로 90%, 세로는 화면 높이의 62%까지)
+function guideRect(W, H){
+  const side = Math.min(W * 0.9, H * 0.62);
+  return { x: (W - side) / 2, y: H * 0.47 - side / 2, w: side, h: side };
+}
+function drawGuide(){
+  const g = guideRect(view.width, view.height), dpr = view.width / view.clientWidth;
+  vctx.save();
+  // 틀 밖은 어둡게
+  vctx.fillStyle = frozen ? "rgba(0,0,0,.45)" : "rgba(0,0,0,.35)";
+  vctx.beginPath(); vctx.rect(0, 0, view.width, view.height); vctx.rect(g.x, g.y, g.w, g.h); vctx.fill("evenodd");
+  vctx.strokeStyle = "rgba(255,255,255,.9)"; vctx.lineWidth = 2.5 * dpr; vctx.setLineDash(frozen ? [] : [12 * dpr, 8 * dpr]);
+  vctx.strokeRect(g.x, g.y, g.w, g.h);
+  if(!frozen){
+    vctx.setLineDash([]); vctx.fillStyle = "#fff"; vctx.font = `600 ${14 * dpr}px system-ui`; vctx.textAlign = "center"; vctx.textBaseline = "bottom";
+    vctx.fillText("쟁반을 이 틀 안에 맞추세요 · 틀 안만 셉니다", view.width / 2, g.y - 8 * dpr);
+  }
+  vctx.restore();
+}
 function draw(){
   requestAnimationFrame(draw);
   if(frozen){ vctx.drawImage(snap, 0, 0); }
   else if(video.videoWidth){ if(crop.PW <= 1) calcCrop(); vctx.drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, view.width, view.height); }
   else { vctx.fillStyle = "#000"; vctx.fillRect(0, 0, view.width, view.height); return; }
+  drawGuide();
   if(!result) return;
   const sc = view.width / (result.W || crop.PW), dpr = view.width / view.clientWidth;
   vctx.lineWidth = 3 * dpr; vctx.textAlign = "center"; vctx.textBaseline = "middle";
