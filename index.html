@@ -54,7 +54,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v14</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v15</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -524,6 +524,7 @@ async function analyzeSnap(){
     mctx.drawImage(hc, G.x, G.y, G.w, G.h, ox, oy, nw, nh);
     const md = mctx.getImageData(0, 0, MW, MH).data;
     const r = await PillAI.detect(md, MW, MH, conf);
+    r.blobs = trayFilter(r.blobs, md, MW, MH);   // 틀 안이라도 쟁반 밖(책상 위 가위·펜 등)이면 제외
     // 알약 중심이 틀 안에 있는 것만
     r.blobs = r.blobs.filter(b => b.x >= ox && b.x <= ox + nw && b.y >= oy && b.y <= oy + nh);
     for(const b of r.blobs){ b.x = (b.x - ox) / s + G.x; b.y = (b.y - oy) / s + G.y; b.w /= s; b.h /= s; b.area /= s * s; }
