@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="알약 카운터">
+<meta name="theme-color" content="#000000">
+<title>알약 카운터</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#vid{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
+#view{position:fixed;inset:0;width:100vw;height:100vh;touch-action:none}
+#top{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 16px 14px;background:linear-gradient(rgba(0,0,0,.75),rgba(0,0,0,0));text-align:center;pointer-events:none}
+#count{font-size:72px;font-weight:800;line-height:1;text-shadow:0 2px 8px rgba(0,0,0,.6)}
+#count small{font-size:26px;font-weight:600;margin-left:4px}
+#status{font-size:14px;opacity:.9;margin-top:6px}
+#bottom{position:fixed;left:0;right:0;bottom:0;padding:16px 14px calc(env(safe-area-inset-bottom) + 14px);background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.8))}
+.row{display:flex;gap:10px;align-items:center;justify-content:center}
+.row+.row{margin-top:12px}
+button{font:inherit;border:0;border-radius:16px;color:#fff;background:rgba(255,255,255,.18);min-height:56px;min-width:56px;font-size:22px;font-weight:700;cursor:pointer;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+#freeze{flex:1;max-width:220px;background:#2563eb;font-size:19px}
+#freeze.on{background:#ea580c}
+.small{font-size:13px;opacity:.85}
+input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
+#torch{font-size:20px;min-height:44px;min-width:44px}
+#msg{position:fixed;left:16px;right:16px;top:40%;transform:translateY(-50%);background:rgba(20,20,24,.94);border-radius:16px;padding:18px;font-size:15px;line-height:1.6;text-align:center}
+#msg b{color:#fbbf24}
+#tip{position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 130px);background:rgba(0,0,0,.6);border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.5;text-align:center}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<video id="vid" playsinline muted autoplay></video>
+<canvas id="view"></canvas>
+
+<div id="top">
+  <div id="count">–<small>개</small></div>
+  <div id="status">카메라 켜는 중…</div>
+</div>
+<div id="tip">단색 쟁반 위에 알약을 <b>서로 떨어뜨려</b> 놓고, 쟁반이 화면을 가득 채우게 비추세요.<br>흰 알약은 어두운 쟁반, 어두운 알약은 밝은 쟁반이 잘 셉니다. <span class="small">(눌러서 닫기)</span></div>
+
+<div id="bottom">
+  <div class="row">
+    <button id="minus" aria-label="하나 빼기">−</button>
+    <button id="freeze">⏸ 고정</button>
+    <button id="plus" aria-label="하나 더하기">+</button>
+  </div>
+  <div class="row">
+    <span class="small">감도</span>
+    <input type="range" id="sens" min="20" max="120" step="1">
+    <button id="torch" class="hidden" aria-label="플래시">🔦</button>
+  </div>
+</div>
+<div id="msg" class="hidden"></div>
+
+<!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
+<script id="core">
+"use strict";
+/**
+ * img: RGBA 배열, W,H: 크기, thr: 배경과의 색 차이 기준(클수록 덜 민감)
+ * 반환: { blobs:[{x,y,area,n,edge}], unit, count, bg:[R,G,B] }
+ */
+function analyzePills(d, W, H, thr){
+  const N = W * H;
+  // 1) 배경색 = 가장 많은 색(쟁반)
+  const keys = new Uint16Array(N), bins = new Uint32Array(4096);
+  for(let i = 0, p = 0; i < N; i++, p += 4){
+    const k = ((d[p] >> 4) << 8) | ((d[p+1] >> 4) << 4) | (d[p+2] >> 4);
+    keys[i] = k; bins[k]++;
+  }
+  let best = 0; for(let k = 1; k < 4096; k++) if(bins[k] > bins[best]) best = k;
+  let R = 0, G = 0, B = 0, c = 0;
+  for(let i = 0, p = 0; i < N; i++, p += 4) if(keys[i] === best){ R += d[p]; G += d[p+1]; B += d[p+2]; c++; }
+  R /= c; G /= c; B /= c;
+  const S = R + G + B + 1, cr = R / S, cg = G / S, t2 = thr * thr;
+
+  // 2) 배경과 다른 픽셀 = 알약 (그림자는 제외)
+  let m = new Uint8Array(N);
+  for(let i = 0, p = 0; i < N; i++, p += 4){
+    const r = d[p], g = d[p+1], b = d[p+2];
+    const dr = r - R, dg = g - G, db = b - B;
+    if(dr*dr + dg*dg + db*db < t2) continue;
+    const s = r + g + b + 1;
+    if(s < S){ // 배경보다 어둡지만 색감이 같으면 그림자
+      const chd = Math.abs(r/s - cr) + Math.abs(g/s - cg);
+      if(chd < 0.05 && s > 0.4 * S) continue;
+    }
+    m[i] = 1;
+  }
+
+  // 3) 잡티 제거 (열림 연산: 침식 → 팽창)
+  const t = new Uint8Array(N);
+  for(let y = 1; y < H-1; y++) for(let x = 1; x < W-1; x++){
+    const i = y*W + x;
+    t[i] = m[i] & m[i-1] & m[i+1] & m[i-W] & m[i+W];
+  }
+  const o = new Uint8Array(N);
+  for(let y = 1; y < H-1; y++) for(let x = 1; x < W-1; x++){
+    const i = y*W + x;
+    o[i] = t[i] | t[i-1] | t[i+1] | t[i-W] | t[i+W];
+  }
+  m = o;
+
+  // 4) 알약 속 빈 곳(캡슐 반사광 등) 메우기: 테두리에서 닿지 않는 배경은 알약으로
+  const reach = new Uint8Array(N), st = new Int32Array(N); let sp = 0;
+  const pushBg = i => { if(!m[i] && !reach[i]){ reach[i] = 1; st[sp++] = i; } };
+  for(let x = 0; x < W; x++){ pushBg(x); pushBg((H-1)*W + x); }
+  for(let y = 0; y < H; y++){ pushBg(y*W); pushBg(y*W + W-1); }
+  while(sp){
+    const i = st[--sp], x = i % W;
+    if(x > 0) pushBg(i-1); if(x < W-1) pushBg(i+1);
+    if(i >= W) pushBg(i-W); if(i < N-W) pushBg(i+W);
+  }
+  for(let i = 0; i < N; i++) if(!m[i] && !reach[i]) m[i] = 1;
+
+  // 5) 덩어리 나누기
+  const lab = new Int32Array(N), blobs = [];
+  const minArea = Math.max(10, N * 0.00012);
+  for(let s0 = 0; s0 < N; s0++){
+    if(!m[s0] || lab[s0]) continue;
+    const id = blobs.length + 1; lab[s0] = id; sp = 0; st[sp++] = s0;
+    let area = 0, sx = 0, sy = 0, edge = false;
+    while(sp){
+      const i = st[--sp], x = i % W, y = (i / W) | 0;
+      area++; sx += x; sy += y;
+      if(x === 0 || y === 0 || x === W-1 || y === H-1) edge = true;
+      if(x > 0 && m[i-1] && !lab[i-1]){ lab[i-1] = id; st[sp++] = i-1; }
+      if(x < W-1 && m[i+1] && !lab[i+1]){ lab[i+1] = id; st[sp++] = i+1; }
+      if(y > 0 && m[i-W] && !lab[i-W]){ lab[i-W] = id; st[sp++] = i-W; }
+      if(y < H-1 && m[i+W] && !lab[i+W]){ lab[i+W] = id; st[sp++] = i+W; }
+    }
+    blobs.push({ x: sx/area, y: sy/area, area, edge, n: 0 });
+  }
+  const big = blobs.filter(b => b.area >= minArea);
+
+  // 6) 알약 한 알 크기 추정 → 붙은 덩어리는 크기로 나눠 셈
+  const areas = big.filter(b => !b.edge).map(b => b.area).sort((a, b) => a - b);
+  let unit = 0;
+  if(areas.length){
+    unit = areas[Math.floor(areas.length * 0.35)];
+    const singles = areas.filter(a => a >= 0.6*unit && a <= 1.45*unit);
+    if(singles.length) unit = singles.reduce((s, a) => s + a, 0) / singles.length;
+  }
+  let count = 0;
+  for(const b of big){
+    if(b.edge) continue;
+    if(b.area < 0.35 * unit){ b.n = 0; continue; }
+    b.n = b.area < 1.5 * unit ? 1 : Math.round(b.area / unit);
+    count += b.n;
+  }
+  return { blobs: big, unit, count, bg: [R, G, B] };
+}
+if(typeof module !== "undefined") module.exports = { analyzePills };
+</script>
+
+<!-- ===== 화면·카메라 ===== -->
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const view = $("#view"), vctx = view.getContext("2d");
+const video = $("#vid");
+const pc = document.createElement("canvas"), pctx = pc.getContext("2d", { willReadFrequently: true });
+const snap = document.createElement("canvas"), sctx = snap.getContext("2d");
+function lsGet(k, d){ try{ const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); }catch(e){ return d; } }
+function lsSet(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+
+let stream = null, track = null, torchOn = false;
+let frozen = false, result = null, hist = [];
+let adds = [], adj = 0;            // 고정 상태에서 손으로 고친 것
+let thr = lsGet("pc.thr", 55);
+let crop = { sx: 0, sy: 0, cw: 1, ch: 1, PW: 1, PH: 1 };
+
+$("#sens").value = 140 - thr; // 오른쪽으로 갈수록 민감
+$("#sens").oninput = e => { thr = 140 - (+e.target.value); lsSet("pc.thr", thr); if(frozen) analyzeSnap(); };
+$("#tip").onclick = () => { $("#tip").classList.add("hidden"); lsSet("pc.tipSeen", true); };
+if(lsGet("pc.tipSeen", false)) $("#tip").classList.add("hidden");
+
+function showMsg(html){ const m = $("#msg"); m.innerHTML = html; m.classList.remove("hidden"); }
+
+function resize(){
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  view.width = Math.round(innerWidth * dpr); view.height = Math.round(innerHeight * dpr);
+  calcCrop();
+}
+function calcCrop(){
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if(!vw || !vh) return;
+  const a = view.width / view.height, va = vw / vh;
+  let cw, ch, sx, sy;
+  if(va > a){ ch = vh; cw = vh * a; sx = (vw - cw) / 2; sy = 0; }
+  else { cw = vw; ch = vw / a; sx = 0; sy = (vh - ch) / 2; }
+  const L = 420;
+  let PW, PH;
+  if(cw >= ch){ PW = L; PH = Math.round(L * ch / cw); } else { PH = L; PW = Math.round(L * cw / ch); }
+  crop = { sx, sy, cw, ch, PW, PH };
+  pc.width = PW; pc.height = PH;
+}
+window.addEventListener("resize", resize);
+
+async function startCam(){
+  if(!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    showMsg("이 화면에서는 카메라를 쓸 수 없습니다.<br><b>https 주소</b>로, 휴대폰 <b>크롬·사파리</b>에서 열어 주세요.<br><span class='small'>Claude 앱 안이나 파일로 직접 열면 카메라가 막힙니다.</span>");
+    $("#status").textContent = "카메라 사용 불가"; return;
+  }
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    video.srcObject = stream; await video.play();
+    track = stream.getVideoTracks()[0];
+    try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
+    try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").classList.remove("hidden"); }catch(e){}
+    $("#msg").classList.add("hidden");
+    resize();
+    if(!frozen) $("#status").textContent = "실시간으로 세는 중";
+  }catch(err){
+    const denied = err && (err.name === "NotAllowedError" || err.name === "SecurityError");
+    showMsg(denied
+      ? "카메라 권한이 꺼져 있습니다.<br>주소창 옆 <b>자물쇠(또는 ⓘ) → 권한 → 카메라 허용</b> 후 새로고침해 주세요."
+      : "카메라를 켜지 못했습니다: " + (err && err.name || err));
+    $("#status").textContent = "카메라 꺼짐";
+  }
+}
+function stopCam(){ if(stream){ stream.getTracks().forEach(t => t.stop()); stream = null; track = null; torchOn = false; } }
+document.addEventListener("visibilitychange", () => { if(document.hidden) stopCam(); else if(!stream) startCam(); });
+
+$("#torch").onclick = async () => {
+  if(!track) return;
+  try{ torchOn = !torchOn; await track.applyConstraints({ advanced: [{ torch: torchOn }] }); }catch(e){ torchOn = false; }
+  $("#torch").style.background = torchOn ? "#ca8a04" : "";
+};
+
+/* ----- 실시간 분석 ----- */
+function analyzeFrame(){
+  if(frozen || !video.videoWidth) return;
+  if(crop.PW <= 1) calcCrop();
+  pctx.drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, crop.PW, crop.PH);
+  const img = pctx.getImageData(0, 0, crop.PW, crop.PH);
+  result = analyzePills(img.data, crop.PW, crop.PH, thr);
+  hist.push(result.count); if(hist.length > 5) hist.shift();
+  const sorted = [...hist].sort((a, b) => a - b);
+  setCount(sorted[Math.floor(sorted.length / 2)]);
+}
+setInterval(analyzeFrame, 220);
+
+function analyzeSnap(){
+  const img = pctx.getImageData(0, 0, crop.PW, crop.PH);
+  const prevRemoved = result ? result.blobs.filter(b => b.removed).map(b => [b.x, b.y]) : [];
+  result = analyzePills(img.data, crop.PW, crop.PH, thr);
+  for(const [x, y] of prevRemoved){ const b = nearestBlob(x, y, 6); if(b) b.removed = true; }
+  updateFrozenCount();
+}
+function frozenCount(){
+  if(!result) return 0;
+  return Math.max(0, result.blobs.reduce((s, b) => s + (b.removed || b.edge ? 0 : b.n), 0) + adds.length + adj);
+}
+function updateFrozenCount(){ setCount(frozenCount()); }
+function setCount(n){ $("#count").innerHTML = `${n}<small>개</small>`; }
+
+/* ----- 고정 / 수정 ----- */
+$("#freeze").onclick = () => {
+  if(!frozen){
+    if(!video.videoWidth) return;
+    frozen = true; adds = []; adj = 0;
+    snap.width = view.width; snap.height = view.height;
+    sctx.drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, snap.width, snap.height);
+    pctx.drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, crop.PW, crop.PH);
+    result = null; analyzeSnap();
+    $("#freeze").textContent = "▶ 다시 세기"; $("#freeze").classList.add("on");
+    $("#status").textContent = "고정됨 · 잘못 센 곳을 눌러 빼기, 빈 곳을 눌러 더하기";
+    try{ navigator.vibrate && navigator.vibrate(30); }catch(e){}
+  } else {
+    frozen = false; adds = []; adj = 0; hist = [];
+    $("#freeze").textContent = "⏸ 고정"; $("#freeze").classList.remove("on");
+    $("#status").textContent = "실시간으로 세는 중";
+  }
+};
+$("#plus").onclick = () => { if(!frozen) $("#freeze").click(); adj++; updateFrozenCount(); };
+$("#minus").onclick = () => { if(!frozen) $("#freeze").click(); adj--; updateFrozenCount(); };
+
+function nearestBlob(x, y, minR){
+  if(!result) return null;
+  let best = null, bd = Infinity;
+  for(const b of result.blobs){
+    if(b.edge || !b.n) continue;
+    const r = Math.max(Math.sqrt(b.area / Math.PI) * 1.1, minR);
+    const d = Math.hypot(b.x - x, b.y - y);
+    if(d <= r && d < bd){ bd = d; best = b; }
+  }
+  return best;
+}
+view.addEventListener("pointerdown", e => {
+  if(!frozen || !result) return;
+  const k = crop.PW / view.clientWidth;
+  const x = e.clientX * k, y = e.clientY * k;
+  const tapR = 22 * k;
+  // 직접 더한 표시를 누르면 취소
+  const ai = adds.findIndex(a => Math.hypot(a.x - x, a.y - y) < tapR);
+  if(ai >= 0){ adds.splice(ai, 1); updateFrozenCount(); return; }
+  const b = nearestBlob(x, y, tapR);
+  if(b){ b.removed = !b.removed; updateFrozenCount(); return; }
+  adds.push({ x, y }); updateFrozenCount();
+});
+
+/* ----- 그리기 ----- */
+function draw(){
+  requestAnimationFrame(draw);
+  if(frozen){ vctx.drawImage(snap, 0, 0); }
+  else if(video.videoWidth){ if(crop.PW <= 1) calcCrop(); vctx.drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, view.width, view.height); }
+  else { vctx.fillStyle = "#000"; vctx.fillRect(0, 0, view.width, view.height); return; }
+  if(!result) return;
+  const sc = view.width / crop.PW, dpr = view.width / view.clientWidth;
+  vctx.lineWidth = 3 * dpr; vctx.textAlign = "center"; vctx.textBaseline = "middle";
+  for(const b of result.blobs){
+    const X = b.x * sc, Y = b.y * sc;
+    if(b.edge){ // 화면 가장자리에 걸린 것은 세지 않음
+      vctx.strokeStyle = "rgba(160,160,160,.8)"; vctx.setLineDash([6*dpr, 5*dpr]);
+      vctx.beginPath(); vctx.arc(X, Y, 10*dpr, 0, 7); vctx.stroke(); vctx.setLineDash([]); continue;
+    }
+    if(!b.n) continue;
+    const r = Math.max(Math.sqrt(b.area / Math.PI) * sc * 0.45, 9 * dpr);
+    if(b.removed){
+      vctx.strokeStyle = "#ef4444"; vctx.beginPath();
+      vctx.moveTo(X - r, Y - r); vctx.lineTo(X + r, Y + r); vctx.moveTo(X + r, Y - r); vctx.lineTo(X - r, Y + r); vctx.stroke(); continue;
+    }
+    const multi = b.n > 1;
+    vctx.fillStyle = multi ? "rgba(234,88,12,.85)" : "rgba(22,163,74,.8)";
+    vctx.beginPath(); vctx.arc(X, Y, multi ? Math.max(r, 14*dpr) : r, 0, 7); vctx.fill();
+    if(multi){ vctx.fillStyle = "#fff"; vctx.font = `700 ${15*dpr}px system-ui`; vctx.fillText(b.n, X, Y); }
+  }
+  for(const a of adds){
+    const X = a.x * sc, Y = a.y * sc;
+    vctx.fillStyle = "rgba(37,99,235,.9)"; vctx.beginPath(); vctx.arc(X, Y, 13*dpr, 0, 7); vctx.fill();
+    vctx.fillStyle = "#fff"; vctx.font = `800 ${18*dpr}px system-ui`; vctx.fillText("+", X, Y + 1*dpr);
+  }
+}
+
+resize(); draw(); startCam();
+</script>
+</body>
+</html>
