@@ -25,7 +25,7 @@ button{font:inherit;border:0;border-radius:16px;color:#fff;background:rgba(255,2
 .shutter{width:78px;height:78px;min-width:78px;border-radius:50%;background:#fff;border:6px solid rgba(255,255,255,.35);background-clip:padding-box;color:#111;font-size:34px;font-weight:800}
 .shutter.on{background:#fff}
 #res{position:fixed;left:0;right:0;text-align:center}
-#rcount{font-size:84px;font-weight:800;color:#22c55e;line-height:1;min-width:150px}
+#rcount{font-size:72px;font-weight:800;color:#22c55e;line-height:1;min-width:150px}
 .pm{min-width:48px;min-height:48px;border-radius:24px;font-size:26px}
 #rhint{font-size:13px;opacity:.75;margin-top:6px}
 body.frozen #top{display:none}
@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v17</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v18</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -664,8 +664,10 @@ function drawGuide(){
 }
 // 결과 화면: 찍은 틀 안 사진을 화면 가로에 맞춰 가운데 크게
 function dispRect(){
-  const m = view.width * 0.03, w = view.width - 2 * m;
-  return { x: m, y: Math.max(view.height * 0.1, view.height * 0.44 - w / 2), w, h: w };
+  const dpr = view.width / view.clientWidth;
+  const top = view.height * 0.06, bottomSpace = 260 * dpr;          // 아래 숫자·버튼 자리
+  const w = Math.min(view.width * 0.94, view.height - top - bottomSpace);
+  return { x: (view.width - w) / 2, y: top, w, h: w };
 }
 function placeRes(){
   const D = dispRect(), dpr = view.width / view.clientWidth;
@@ -701,7 +703,7 @@ function draw(){
       vctx.moveTo(X - r, Y - r); vctx.lineTo(X + r, Y + r); vctx.moveTo(X + r, Y - r); vctx.lineTo(X - r, Y + r); vctx.stroke(); continue;
     }
     // 유료 앱처럼 알약 가운데에 초록 점 하나 (흰 테두리)
-    const dr = Math.max((b.w ? Math.min(b.w, b.h) * 0.28 : Math.sqrt(b.area / Math.PI) * 0.5) * sc, 6 * dpr);
+    const dr = Math.max((b.w ? Math.min(b.w, b.h) * 0.25 : Math.sqrt(b.area / Math.PI) * 0.45) * sc, 2.5 * dpr);
     vctx.fillStyle = "#22c55e"; vctx.strokeStyle = "#fff"; vctx.lineWidth = 2 * dpr;
     vctx.beginPath(); vctx.arc(X, Y, dr, 0, 7); vctx.fill(); vctx.stroke();
     if(b.n > 1){ vctx.fillStyle = "#fff"; vctx.font = `700 ${12*dpr}px system-ui`; vctx.fillText(b.n, X, Y); }
