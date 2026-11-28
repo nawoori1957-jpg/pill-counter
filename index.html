@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v19</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v20</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -73,7 +73,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
  * 반환: { blobs:[{x,y,w,h,area,score,n:1}], count } — 화면 그리기·눌러서 고치기는 기존 코드 그대로 사용
  */
 const PillAI = {
-  MW: 576, MH: 1024,   // 모델 입력 (세로 화면 기준)
+  MW: 960, MH: 960,   // 모델 입력 (정사각형)
   session: null,
   async load(ort, url){
     const opts = eps => ({ executionProviders: eps, graphOptimizationLevel: "all" });
