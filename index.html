@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v18</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v19</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -73,7 +73,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
  * 반환: { blobs:[{x,y,w,h,area,score,n:1}], count } — 화면 그리기·눌러서 고치기는 기존 코드 그대로 사용
  */
 const PillAI = {
-  MW: 960, MH: 960,    // 모델 입력 (정사각형 틀 그대로)
+  MW: 576, MH: 1024,   // 모델 입력 (세로 화면 기준)
   session: null,
   async load(ort, url){
     const opts = eps => ({ executionProviders: eps, graphOptimizationLevel: "all" });
@@ -181,8 +181,25 @@ function consistencyFilter(blobs, d, W, H){
   const md = med(dist);
   const cLim = Math.max(20, md * 4);
   const mL = med(blobs.map(b => b._L)), mS = med(blobs.map(b => b._S));
-  return blobs.filter((b, i) => dist[i] <= cLim && b._L > mL * 0.55 && b._L < mL * 1.7 && b._S > mS * 0.5 && b._S < mS * 1.8);
+  // 보통 크기: 색·크기 검사 통과한 것만
+  const normal = blobs.filter((b, i) => b._L >= mL * 0.7 && dist[i] <= cLim && b._L < mL * 1.7 && b._S > mS * 0.5 && b._S < mS * 1.8);
+  // 반쪽만 잡힌 작은 상자(두 색 캡슐에서 한쪽 색만 잡힌 경우):
+  //  - 이미 센 알약 안에 있으면 버리고
+  //  - 남은 것끼리 가까운 것은 한 알로 합침
+  const inside = (p, q) => Math.abs(p.x - q.x) <= q.w / 2 && Math.abs(p.y - q.y) <= q.h / 2;
+  const small = blobs.filter(b => b._L < mL * 0.7 && b._L > mL * 0.3 && !normal.some(n => inside(b, n)));
+  const used = new Set(), merged = [];
+  for(const a of small){
+    if(used.has(a)) continue; used.add(a);
+    const grp = [a];
+    for(const c of small) if(!used.has(c) && grp.some(g => Math.hypot(g.x - c.x, g.y - c.y) < mL * 0.75)){ used.add(c); grp.push(c); }
+    const x0 = Math.min(...grp.map(g => g.x - g.w / 2)), x1 = Math.max(...grp.map(g => g.x + g.w / 2));
+    const y0 = Math.min(...grp.map(g => g.y - g.h / 2)), y1 = Math.max(...grp.map(g => g.y + g.h / 2));
+    merged.push({ ...a, x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0, area: (x1 - x0) * (y1 - y0) * 0.6, n: 1, merged: grp.length });
+  }
+  return normal.concat(merged);
 }
+
 </script>
 <script id="core">
 "use strict";
