@@ -688,6 +688,9 @@ function draw(){
   const dpr = view.width / view.clientWidth;
   const G = guideRect(result.W, result.H), D = dispRect(), k = D.w / G.w, sc = k;
   const toX = x => D.x + (x - G.x) * k, toY = y => D.y + (y - G.y) * k;
+  // 점 크기: 모든 점을 같은 크기로, 알약 지름의 약 40% (화면에서 지름 6~12px 사이)
+  if(result._medS === undefined){ const ss = result.blobs.filter(b => b.w).map(b => Math.min(b.w, b.h)).sort((a, c) => a - c); result._medS = ss.length ? ss[ss.length >> 1] : 0; }
+  const dotR = Math.min(6 * dpr, Math.max(3 * dpr, result._medS * k * 0.2));
   vctx.lineWidth = 3 * dpr; vctx.textAlign = "center"; vctx.textBaseline = "middle";
   for(const b of result.blobs){
     const X = toX(b.x), Y = toY(b.y);
@@ -703,7 +706,7 @@ function draw(){
       vctx.moveTo(X - r, Y - r); vctx.lineTo(X + r, Y + r); vctx.moveTo(X + r, Y - r); vctx.lineTo(X - r, Y + r); vctx.stroke(); continue;
     }
     // 유료 앱처럼 알약 가운데에 초록 점 하나 (흰 테두리)
-    const dr = Math.max((b.w ? Math.min(b.w, b.h) * 0.25 : Math.sqrt(b.area / Math.PI) * 0.45) * sc, 2.5 * dpr);
+    const dr = dotR;
     vctx.fillStyle = "#22c55e"; vctx.strokeStyle = "#fff"; vctx.lineWidth = 2 * dpr;
     vctx.beginPath(); vctx.arc(X, Y, dr, 0, 7); vctx.fill(); vctx.stroke();
     if(b.n > 1){ vctx.fillStyle = "#fff"; vctx.font = `700 ${12*dpr}px system-ui`; vctx.fillText(b.n, X, Y); }
