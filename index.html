@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v19</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v20</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -132,8 +132,20 @@ const PillAI = {
  * 둘레가 쟁반 색도 아니고 다른 알약도 아닌 곳이 절반 넘으면 쟁반 밖으로 봄 */
 function trayFilter(blobs, d, W, H){
   const bins = new Uint32Array(4096);
+  // 쟁반 색: 가운데 영역에서 알약 자리(찾은 상자를 조금 넓힌 곳)는 빼고 가장 흔한 색
+  // (흰 알약이 빽빽하면 알약 색이 쟁반 색으로 잡히던 문제 방지)
+  const pill = new Uint8Array(W * H);
+  for(const b of blobs){ const rx = b.w * 0.6, ry = b.h * 0.6;
+    for(let y = Math.max(0, Math.round(b.y - ry)); y <= Math.min(H - 1, Math.round(b.y + ry)); y++)
+      for(let x = Math.max(0, Math.round(b.x - rx)); x <= Math.min(W - 1, Math.round(b.x + rx)); x++) pill[y * W + x] = 1; }
+  let used = 0;
   for(let y = Math.floor(H*.2); y < H*.8; y += 3) for(let x = Math.floor(W*.2); x < W*.8; x += 3){
+    if(pill[y * W + x]) continue; used++;
     const p = (y*W + x)*4; bins[((d[p]>>4)<<8) | ((d[p+1]>>4)<<4) | (d[p+2]>>4)]++;
+  }
+  if(used < 200){   // 알약이 가운데를 거의 다 덮었으면 예전 방식
+    for(let y = Math.floor(H*.2); y < H*.8; y += 3) for(let x = Math.floor(W*.2); x < W*.8; x += 3){
+      const p = (y*W + x)*4; bins[((d[p]>>4)<<8) | ((d[p+1]>>4)<<4) | (d[p+2]>>4)]++; }
   }
   let best = 0, bv = -1;
   for(let k = 0; k < 4096; k++){ if(!bins[k]) continue; const r = k>>8, g = (k>>4)&15, b = k&15; let v = 0;
