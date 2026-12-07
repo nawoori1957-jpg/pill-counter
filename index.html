@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.4</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.5</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -132,7 +132,7 @@ const PillAI = {
  * 둘레가 쟁반 색도 아니고 다른 알약도 아닌 곳이 절반 넘으면 쟁반 밖으로 봄 */
 // 정사각형 쟁반 찾기: 쟁반 색(+알약 자리) 격자에서 가는 연결을 끊고(침식→팽창),
 // 알약이 가장 많은 덩어리의 볼록 껍질에 최소 넓이 사각형을 맞춤. 정사각형에 가까우면 그 사각형을 쟁반으로 봄.
-function findSquareTray(gm, gw, gh, S, blobs){
+function findSquareTray(gm, gw, gh, S, blobs, gt){
   const er = (m, r) => { const o = new Uint8Array(gw * gh);
     for(let y = 0; y < gh; y++) for(let x = 0; x < gw; x++){ let ok = 1;
       for(let dy = -r; dy <= r && ok; dy++) for(let dx = -r; dx <= r; dx++){ const X = x + dx, Y = y + dy; if(X < 0 || Y < 0 || X >= gw || Y >= gh || !m[Y * gw + X]){ ok = 0; break; } }
@@ -150,7 +150,8 @@ function findSquareTray(gm, gw, gh, S, blobs){
   let bc = -1, bn = 0; cnt.forEach((n, c) => { if(n > bn){ bn = n; bc = c; } });
   if(bc < 0 || bn < Math.max(3, blobs.length * 0.5)) return null;
   const pts = []; let area = 0;
-  for(let i = 0; i < gw * gh; i++) if(comp[i] === bc){ area++; const x = (i % gw) * S, y = Math.floor(i / gw) * S; pts.push([x, y], [x + S, y], [x, y + S], [x + S, y + S]); }
+  // 사각형은 쟁반 색 칸만으로 맞춤 (알약 상자 자리는 연결에만 씀 — 쟁반 밖에 잘못 잡힌 상자가 사각형을 끌어당기지 않게)
+  for(let i = 0; i < gw * gh; i++) if(comp[i] === bc){ area++; if(gt && !gt[i]) continue; const x = (i % gw) * S, y = Math.floor(i / gw) * S; pts.push([x, y], [x + S, y], [x, y + S], [x + S, y + S]); }
   // 볼록 껍질
   pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
@@ -223,9 +224,10 @@ function trayFilter(blobs, d, W, H){
     const chd = Math.abs((r+20)/s2 - (TR+20)/TS2) + Math.abs((g+20)/s2 - (TG+20)/TS2); return chd < 0.06 && ratio > 0.6 && ratio < 1.15; };
   const gs = new Uint8Array(gw * gh);
   for(let gy = 0; gy < gh; gy++) for(let gx = 0; gx < gw; gx++){ const x = Math.min(W - 1, gx * S + 2), y = Math.min(H - 1, gy * S + 2); if(strict(x, y)) gs[gy * gw + gx] = 1; }
+  const gt = gs.slice();
   for(const b of blobs){ for(let gy = Math.max(0, Math.floor((b.y - b.h/2) / S)); gy <= Math.min(gh - 1, Math.floor((b.y + b.h/2) / S)); gy++)
     for(let gx = Math.max(0, Math.floor((b.x - b.w/2) / S)); gx <= Math.min(gw - 1, Math.floor((b.x + b.w/2) / S)); gx++) gs[gy * gw + gx] = 1; }
-  const sq = findSquareTray(gs, gw, gh, S, blobs);
+  const sq = findSquareTray(gs, gw, gh, S, blobs, gt);
   return blobs.filter(b => {
     if(sq && sq.ok && !sq.inside(b.x, b.y, sq.side * 0.06)) return false;
     if(okComp.size && !okComp.has(compOf(b))) return false;
@@ -659,7 +661,7 @@ async function startCam(){
     try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").style.visibility = "visible"; }catch(e){}
     $("#msg").classList.add("hidden");
-    setTimeout(()=>{ try{ $("#ver").textContent = "v22.4 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
+    setTimeout(()=>{ try{ $("#ver").textContent = "v22.5 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
     resize();
     if(!frozen) $("#status").textContent = READY;
   }catch(err){
