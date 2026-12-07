@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.7</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.8</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -118,7 +118,11 @@ const PillAI = {
       const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
       return inter / (p.w * p.h + q.w * q.h - inter);
     };
-    for(const b of boxes){ if(keep.every(k => IoU(k, b) < iou)) keep.push(b); if(keep.length >= 600) break; }
+    // v22.8: 붙은 두 알을 한 번에 감싼 큰 상자가 그 안의 진짜 알약 상자를 지우지 못하게 함
+    //  (큰 상자는 뒤에서 같은 약 검사로 버려지는데, 그 전에 겹침 정리에서 진짜 알약을 지워 놓쳤음)
+    const Ls = boxes.map(b => Math.max(b.w, b.h)).sort((p, q) => p - q), mL = Ls.length ? Ls[Ls.length >> 1] : 0;
+    for(const b of boxes) b.big = Math.max(b.w, b.h) > mL * 1.45;
+    for(const b of boxes){ if(keep.every(k => (k.big && !b.big) || IoU(k, b) < iou)) keep.push(b); if(keep.length >= 600) break; }
     const blobs = keep.map(b => {
       const x = (b.cx - ox) / s, y = (b.cy - oy) / s, w = b.w / s, h = b.h / s;
       return { x, y, w, h, area: Math.PI * (Math.min(w, h) / 2) ** 2 * 1.0, score: b.score, n: 1, edge: false, off: false };
@@ -673,7 +677,7 @@ async function startCam(){
     try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").style.visibility = "visible"; }catch(e){}
     $("#msg").classList.add("hidden");
-    setTimeout(()=>{ try{ $("#ver").textContent = "v22.7 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
+    setTimeout(()=>{ try{ $("#ver").textContent = "v22.8 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
     resize();
     if(!frozen) $("#status").textContent = READY;
   }catch(err){
