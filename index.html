@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.6</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.7</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -673,7 +673,7 @@ async function startCam(){
     try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").style.visibility = "visible"; }catch(e){}
     $("#msg").classList.add("hidden");
-    setTimeout(()=>{ try{ $("#ver").textContent = "v22.6 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
+    setTimeout(()=>{ try{ $("#ver").textContent = "v22.7 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
     resize();
     if(!frozen) $("#status").textContent = READY;
   }catch(err){
@@ -839,9 +839,9 @@ function draw(){
   const dpr = view.width / view.clientWidth;
   const G = guideRect(result.W, result.H), D = dispRect(), k = D.w / G.w, sc = k;
   const toX = x => D.x + (x - G.x) * k, toY = y => D.y + (y - G.y) * k;
-  // 점 크기: 모든 점을 같은 크기로, 알약 지름의 약 40% (화면에서 지름 6~12px 사이)
+  // v22.7: 점을 작게 — 알약 지름의 약 1/3 (화면에서 지름 3~10px 사이), 알약이 가려지지 않게
   if(result._medS === undefined){ const ss = result.blobs.filter(b => b.w).map(b => Math.min(b.w, b.h)).sort((a, c) => a - c); result._medS = ss.length ? ss[ss.length >> 1] : 0; }
-  const dotR = Math.min(6 * dpr, Math.max(3 * dpr, result._medS * k * 0.2));
+  const dotR = Math.min(5 * dpr, Math.max(1.5 * dpr, result._medS * k * 0.17));
   vctx.lineWidth = 3 * dpr; vctx.textAlign = "center"; vctx.textBaseline = "middle";
   for(const b of result.blobs){
     const X = toX(b.x), Y = toY(b.y);
@@ -857,8 +857,8 @@ function draw(){
       vctx.moveTo(X - r, Y - r); vctx.lineTo(X + r, Y + r); vctx.moveTo(X + r, Y - r); vctx.lineTo(X - r, Y + r); vctx.stroke(); continue;
     }
     // 유료 앱처럼 알약 가운데에 초록 점 하나 (흰 테두리)
-    const dr = dotR;
-    vctx.fillStyle = "#22c55e"; vctx.strokeStyle = "#fff"; vctx.lineWidth = 2 * dpr;
+    const dr = b.n > 1 ? Math.max(dotR, 7 * dpr) : dotR;   // 숫자가 들어가는 점만 크게
+    vctx.fillStyle = "#22c55e"; vctx.strokeStyle = "#064e3b"; vctx.lineWidth = 0.6 * dpr;   // v22.7: 흰 테두리 → 얇은 진초록 테두리 (흰 알약 위에서도 점이 보이게)
     vctx.beginPath(); vctx.arc(X, Y, dr, 0, 7); vctx.fill(); vctx.stroke();
     if(b.n > 1){ vctx.fillStyle = "#fff"; vctx.font = `700 ${12*dpr}px system-ui`; vctx.fillText(b.n, X, Y); }
   }
