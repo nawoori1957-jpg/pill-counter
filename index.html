@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v21</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -227,7 +227,42 @@ function consistencyFilter(blobs, d, W, H){
   const all = normal.concat(merged).sort((p, q) => (q.score || 0) - (p.score || 0));
   const keep = [];
   for(const b of all) if(!keep.some(k => Math.hypot(k.x - b.x, k.y - b.y) < mS * 0.4)) keep.push(b);
-  return keep;
+
+  // ---- 같은 약 전제를 모양에도 적용 ----
+  // 오늘 알약의 기준: 대부분 알약의 긴 변·짧은 변
+  const kL = med(keep.map(b => b._L || Math.max(b.w, b.h))), kS = med(keep.map(b => b._S || Math.min(b.w, b.h)));
+  const round = kL / kS < 1.18;                      // 오늘 약이 동그란 약인지 (땅콩형·캡슐은 더 길쭉)
+  // (1) 두 알 사이에 걸친 점: 양옆 두 알의 중심과 각각 반 알 거리 이내이고, 그 두 알이 서로 반대쪽에 있으면 버림
+  let out = keep.slice();
+  if(round){
+    const lim = kS * 0.6;
+    const bad = new Set();
+    for(const b of out){
+      const nb = out.filter(o => o !== b && !bad.has(o) && Math.hypot(o.x - b.x, o.y - b.y) < lim);
+      let gap = false;
+      for(let i = 0; i < nb.length && !gap; i++) for(let j = i + 1; j < nb.length && !gap; j++){
+        const ax = nb[i].x - b.x, ay = nb[i].y - b.y, bx = nb[j].x - b.x, by = nb[j].y - b.y;
+        const cos = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) + 1e-6);
+        if(cos < -0.5) gap = true;                    // 120도 넘게 벌어져 있음 = 두 알 사이
+      }
+      if(gap) bad.add(b);
+    }
+    out = out.filter(o => !bad.has(o));
+  }
+  // (2) 동그란 약인데 두 배 길쭉한 상자(붙은 두 알을 한 알로 본 것) → 두 알로 셈
+  if(round){
+    for(const b of blobs){
+      if(out.includes(b) || !b._L) continue;
+      const i = blobs.indexOf(b);
+      if(b._L > kL * 1.7 && b._L < kL * 2.4 && b._S > kS * 0.7 && b._S < kS * 1.35 && dist[i] <= cLim
+         && !out.some(o => inside(o, b) && Math.hypot(o.x - b.x, o.y - b.y) < kL)){
+        const horiz = b.w >= b.h, d = kL / 2;
+        out.push({ ...b, x: b.x - (horiz ? d : 0), y: b.y - (horiz ? 0 : d), w: horiz ? b.w / 2 : b.w, h: horiz ? b.h : b.h / 2, split: 1 });
+        out.push({ ...b, x: b.x + (horiz ? d : 0), y: b.y + (horiz ? 0 : d), w: horiz ? b.w / 2 : b.w, h: horiz ? b.h : b.h / 2, split: 1 });
+      }
+    }
+  }
+  return out;
 }
 
 
