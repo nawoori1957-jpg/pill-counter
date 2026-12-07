@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.3</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.2</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -561,40 +561,6 @@ let frozen = false, result = null, hist = [];
 let adds = [], adj = 0;            // 고정 상태에서 손으로 고친 것
 let thr = Math.min(90, Math.max(30, lsGet("pc.thr3", 55)));
 const hc = document.createElement("canvas"), hctx = hc.getContext("2d", { willReadFrequently: true });
-// v22.3: 셔터 한 번에 0.12초 간격으로 2장 더 찍어 둠(놓친 알약 채우기용)
-const hcx = [document.createElement("canvas"), document.createElement("canvas")];
-const liveOf = a => a.filter(b => !b.off && !b.edge && b.n);
-function kSof(live){ const ss = live.map(b => b._S || Math.min(b.w, b.h)).sort((a, b) => a - b); return ss[ss.length >> 1]; }
-function offsetTo(live, ol, kS){
-  const dx = [], dy = [];
-  for(const b of ol){ let best = null, bd = kS * 0.8;
-    for(const a of live){ const d = Math.hypot(a.x - b.x, a.y - b.y); if(d < bd){ bd = d; best = a; } }
-    if(best){ dx.push(b.x - best.x); dy.push(b.y - best.y); } }
-  if(dx.length < live.length * 0.5) return null;
-  dx.sort((a, b) => a - b); dy.sort((a, b) => a - b);
-  return [dx[dx.length >> 1], dy[dy.length >> 1]];
-}
-// mode: union(한 장이라도) / both(첫 장에 없고 나머지 두 장 모두에 있을 때만 더함)
-function mergeFrames(base, others, mode = 'both'){
-  const live = liveOf(base); if(live.length < 3) return base;
-  const kS = kSof(live);
-  const ls = live.map(b => b._L || Math.max(b.w, b.h)).sort((a, b) => a - b), kL = ls[ls.length >> 1];
-  // 동그란 약(v22 기준 비율 < 1.18)은 두 알 사이에 걸친 점이 들어오지 않게 넓게, 길쭉한 약은 나란히 붙은 옆 알약을 살리게 좁게
-  const R = kS * (kL / kS < 1.18 ? 0.6 : 0.4);
-  // 첫 장 알약들이 있는 범위(조금 넓혀서) 밖의 점은 더하지 않음 — 쟁반 밖 종이 글씨 등
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for(const b of live){ x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x); y1 = Math.max(y1, b.y); }
-  const inBox = p => p.x > x0 - kS && p.x < x1 + kS && p.y > y0 - kS && p.y < y1 + kS;
-  const sets = [];
-  for(const o of others){ const ol = liveOf(o), off = offsetTo(live, ol, kS); if(off) sets.push(ol.map(b => Object.assign({}, b, { x: b.x - off[0], y: b.y - off[1], extra: true }))); }
-  const out = base.slice();
-  const near = (arr, p) => arr.some(a => !a.off && !a.edge && a.n && Math.hypot(a.x - p.x, a.y - p.y) < R);
-  if(mode === 'union'){ for(const s of sets) for(const p of s) if(inBox(p) && !near(out, p)) out.push(p); return out; }
-  if(sets.length < 2) return base;
-  for(const p of sets[0]) if(inBox(p) && !near(out, p) && near(sets[1], p)) out.push(p);
-  return out;
-}
-
 let crop = { sx: 0, sy: 0, cw: 1, ch: 1, PW: 1, PH: 1 };
 
 $("#sens").value = 140 - thr; // 오른쪽으로 갈수록 민감
@@ -638,7 +604,7 @@ async function startCam(){
     try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").style.visibility = "visible"; }catch(e){}
     $("#msg").classList.add("hidden");
-    setTimeout(()=>{ try{ $("#ver").textContent = "v22.3 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
+    setTimeout(()=>{ try{ $("#ver").textContent = "v22.2 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
     resize();
     if(!frozen) $("#status").textContent = READY;
   }catch(err){
@@ -676,17 +642,6 @@ async function analyzeSnap(){
     const r = await PillAI.detect(md, MW, MH, conf);
     r.blobs = trayFilter(r.blobs, md, MW, MH);   // 틀 안이라도 쟁반 밖(책상 위 가위·펜 등)이면 제외
     r.blobs = consistencyFilter(r.blobs, md, MW, MH);   // 같은 약 전제: 크기·색이 동떨어진 것(블리스터 칸 등) 제외
-    // 같은 순간 찍은 다른 장에서만 잡힌 알약을 더함 (장마다 놓치는 자리가 다르기 때문)
-    const others = [];
-    for(const c of hcx){
-      if(c.width !== hc.width || c.height !== hc.height) continue;
-      mctx.fillStyle = "rgb(114,114,114)"; mctx.fillRect(0, 0, MW, MH);
-      mctx.drawImage(c, G.x, G.y, G.w, G.h, ox, oy, nw, nh);
-      const d2 = mctx.getImageData(0, 0, MW, MH).data;
-      const r2 = await PillAI.detect(d2, MW, MH, conf);
-      others.push(consistencyFilter(trayFilter(r2.blobs, d2, MW, MH), d2, MW, MH));
-    }
-    if(others.length) r.blobs = mergeFrames(r.blobs, others, "union");
     // 알약 중심이 틀 안에 있는 것만
     r.blobs = r.blobs.filter(b => b.x >= ox && b.x <= ox + nw && b.y >= oy && b.y <= oy + nh);
     for(const b of r.blobs){ b.x = (b.x - ox) / s + G.x; b.y = (b.y - oy) / s + G.y; b.w /= s; b.h /= s; b.area /= s * s; }
@@ -719,20 +674,12 @@ $("#freeze").onclick = () => {
     sctx.drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, snap.width, snap.height);
     hc.width = Math.round(crop.cw); hc.height = Math.round(crop.ch);
     hctx.drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, hc.width, hc.height);
-    for(const c of hcx){ c.width = 0; c.height = 0; }
     $("#tip").classList.add("hidden");
     $("#count").innerHTML = "…";
     $("#status").textContent = "세는 중…";
     $("#freeze").disabled = true;
     try{ navigator.vibrate && navigator.vibrate(30); }catch(e){}
     setTimeout(async () => {   // 화면이 먼저 멈춘 뒤 계산
-      try{
-        for(const c of hcx){
-          await new Promise(res => setTimeout(res, 120));
-          c.width = hc.width; c.height = hc.height;
-          c.getContext("2d").drawImage(video, crop.sx, crop.sy, crop.cw, crop.ch, 0, 0, c.width, c.height);
-        }
-      }catch(e){ for(const c of hcx){ c.width = 0; c.height = 0; } }
       try{ await analyzeSnap(); }catch(e){ $("#status").textContent = "세기 실패: " + e.message; }
       $("#freeze").disabled = false;
       $("#freeze").textContent = "↻"; $("#freeze").classList.add("on");
