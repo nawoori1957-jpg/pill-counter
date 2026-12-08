@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.8</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.9</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -339,6 +339,45 @@ function consistencyFilter(blobs, d, W, H){
 }
 
 
+
+/* v22.9: 쟁반이 작게 찍혀 알약이 작으면(960 안에서 알약 지름 24px 미만), 알약이 있는 곳만 원본 해상도에서 다시 잘라 크게 세기
+ * render(x, y, w, h) → 원본 사진의 그 영역을 960×960 안에 비율 유지해 그린 { md, ox, oy, nw, nh, s } */
+async function countPills(render, G, conf){
+  const MW = PillAI.MW, MH = PillAI.MH;
+  const pass = async (rx, ry, rw, rh) => {
+    const R = await render(rx, ry, rw, rh);
+    const r = await PillAI.detect(R.md, MW, MH, conf);
+    r.blobs = trayFilter(r.blobs, R.md, MW, MH);          // 틀 안이라도 쟁반 밖이면 제외
+    r.blobs = consistencyFilter(r.blobs, R.md, MW, MH);   // 같은 약 전제
+    r.blobs = r.blobs.filter(b => b.x >= R.ox && b.x <= R.ox + R.nw && b.y >= R.oy && b.y <= R.oy + R.nh);
+    for(const b of r.blobs){ b.x = (b.x - R.ox) / R.s + rx; b.y = (b.y - R.oy) / R.s + ry; b.w /= R.s; b.h /= R.s; b.area /= R.s * R.s; }
+    r.s = R.s;
+    return r;
+  };
+  const live = r => r.blobs.filter(b => !b.off && !b.edge && b.n);
+  const med = a => { const v = [...a].sort((p, q) => p - q); return v.length ? v[v.length >> 1] : 0; };
+  const r1 = await pass(G.x, G.y, G.w, G.h);
+  const L1 = live(r1);
+  if(L1.length < 5) return r1;
+  const mS = med(L1.map(b => Math.min(b.w, b.h))), mL = med(L1.map(b => Math.max(b.w, b.h)));
+  if(mS * r1.s >= 24) return r1;                          // 알약이 충분히 크면 그대로
+  const m = mL * 1.5;
+  let x0 = Math.min(...L1.map(b => b.x)) - m, x1 = Math.max(...L1.map(b => b.x)) + m;
+  let y0 = Math.min(...L1.map(b => b.y)) - m, y1 = Math.max(...L1.map(b => b.y)) + m;
+  let side = Math.min(G.w, Math.max(x1 - x0, y1 - y0));
+  let sx = Math.max(G.x, Math.min(G.x + G.w - side, (x0 + x1) / 2 - side / 2));
+  let sy = Math.max(G.y, Math.min(G.y + G.h - side, (y0 + y1) / 2 - side / 2));
+  if(G.w / side < 1.2) return r1;                         // 크게 할 여지가 없으면 그대로
+  const r2 = await pass(sx, sy, side, side);
+  const L2 = live(r2);
+  const n = L => L.reduce((a, b) => a + b.n, 0);
+  if(n(L2) < n(L1)) return r1;                           // 크게 본 쪽이 더 적게 찾으면(흐린 사진 등) 첫 결과
+  // 첫 번째에서 쟁반 밖으로 본 자리에 다시 잡힌 것은 쟁반 밖
+  const offs = r1.blobs.filter(b => b.off);
+  for(const b of L2) if(offs.some(o => Math.hypot(o.x - b.x, o.y - b.y) < mL * 0.5)) b.off = true;
+  r2.zoom = G.w / side;
+  return r2;
+}
 </script>
 <script id="core">
 "use strict";
@@ -677,7 +716,7 @@ async function startCam(){
     try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").style.visibility = "visible"; }catch(e){}
     $("#msg").classList.add("hidden");
-    setTimeout(()=>{ try{ $("#ver").textContent = "v22.8 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
+    setTimeout(()=>{ try{ $("#ver").textContent = "v22.9 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
     resize();
     if(!frozen) $("#status").textContent = READY;
   }catch(err){
@@ -704,20 +743,19 @@ async function analyzeSnap(){
     // AI 모델로 알약 하나하나 찾기 (감도 막대 → 확신 기준)
     const conf = 0.25 + (thr - 30) / 60 * 0.35;   // 보통 감도 ≈ 0.4
     const G = guideRect(hc.width, hc.height);
-    const MW = PillAI.MW, MH = PillAI.MH, s = Math.min(MW / G.w, MH / G.h);
-    const nw = Math.round(G.w * s), nh = Math.round(G.h * s), ox = Math.floor((MW - nw) / 2), oy = Math.floor((MH - nh) / 2);
+    const MW = PillAI.MW, MH = PillAI.MH;
     const mc = document.createElement("canvas"); mc.width = MW; mc.height = MH;
     const mctx = mc.getContext("2d", { willReadFrequently: true });
-    mctx.fillStyle = "rgb(114,114,114)"; mctx.fillRect(0, 0, MW, MH);
-    mctx.imageSmoothingEnabled = true; mctx.imageSmoothingQuality = "high";
-    mctx.drawImage(hc, G.x, G.y, G.w, G.h, ox, oy, nw, nh);
-    const md = mctx.getImageData(0, 0, MW, MH).data;
-    const r = await PillAI.detect(md, MW, MH, conf);
-    r.blobs = trayFilter(r.blobs, md, MW, MH);   // 틀 안이라도 쟁반 밖(책상 위 가위·펜 등)이면 제외
-    r.blobs = consistencyFilter(r.blobs, md, MW, MH);   // 같은 약 전제: 크기·색이 동떨어진 것(블리스터 칸 등) 제외
-    // 알약 중심이 틀 안에 있는 것만
-    r.blobs = r.blobs.filter(b => b.x >= ox && b.x <= ox + nw && b.y >= oy && b.y <= oy + nh);
-    for(const b of r.blobs){ b.x = (b.x - ox) / s + G.x; b.y = (b.y - oy) / s + G.y; b.w /= s; b.h /= s; b.area /= s * s; }
+    // 원본(hc)의 (x, y, w, h) 영역을 960×960 안에 비율 유지해 그림 (남는 곳은 회색)
+    const render = async (x, y, w, h) => {
+      const s = Math.min(MW / w, MH / h), nw = Math.round(w * s), nh = Math.round(h * s);
+      const ox = Math.floor((MW - nw) / 2), oy = Math.floor((MH - nh) / 2);
+      mctx.fillStyle = "rgb(114,114,114)"; mctx.fillRect(0, 0, MW, MH);
+      mctx.imageSmoothingEnabled = true; mctx.imageSmoothingQuality = "high";
+      mctx.drawImage(hc, x, y, w, h, ox, oy, nw, nh);
+      return { md: mctx.getImageData(0, 0, MW, MH).data, ox, oy, nw, nh, s };
+    };
+    const r = await countPills(render, G, conf);   // 쟁반 밖·같은 약 검사 포함, 좌표는 원본(hc) 기준
     r.count = r.blobs.length;
     result = r;
   } else {
