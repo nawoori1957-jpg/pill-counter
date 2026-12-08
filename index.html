@@ -62,7 +62,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.6</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.10</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -101,14 +101,27 @@ const PillAI = {
   async detect(d, W, H, conf = 0.4, iou = 0.45){
     const { MW, MH } = this;
     const { t, s, ox, oy } = this.prep(d, W, H);
-    const input = new this.ort.Tensor("float32", t, [1, 3, MH, MW]);
-    const out = await this.session.run({ [this.session.inputNames[0]]: input });
-    const o = out[this.session.outputNames[0]];
-    const [, C, N] = o.dims, a = o.data;          // [1, 5, N] : cx, cy, w, h, score
-    const boxes = [];
-    for(let i = 0; i < N; i++){
-      const sc = a[4 * N + i]; if(sc < conf) continue;
-      boxes.push({ cx: a[i], cy: a[N + i], w: a[2 * N + i], h: a[3 * N + i], score: sc });
+    // v22.10: 같은 사진을 4방향(원본·좌우·상하·180도)으로 돌려 세고, 상자를 원래 방향으로 되돌려 모두 모음
+    //  → 어느 방향에서든 잡힌 알약은 살리고, 같은 알약은 아래 겹침 정리에서 하나로 합쳐짐
+    const plane = MW * MH, boxes = [];
+    for(const [fx, fy] of [[0, 0], [1, 0], [0, 1], [1, 1]]){
+      let tt = t;
+      if(fx || fy){
+        tt = new Float32Array(t.length);
+        for(let c = 0; c < 3; c++) for(let y = 0; y < MH; y++){
+          const sy = fy ? MH - 1 - y : y, dst = c * plane + y * MW, src = c * plane + sy * MW;
+          if(fx) for(let x = 0; x < MW; x++) tt[dst + x] = t[src + MW - 1 - x];
+          else tt.set(t.subarray(src, src + MW), dst);
+        }
+      }
+      const input = new this.ort.Tensor("float32", tt, [1, 3, MH, MW]);
+      const out = await this.session.run({ [this.session.inputNames[0]]: input });
+      const o = out[this.session.outputNames[0]];
+      const [, C, N] = o.dims, a = o.data;          // [1, 5, N] : cx, cy, w, h, score
+      for(let i = 0; i < N; i++){
+        const sc = a[4 * N + i]; if(sc < conf) continue;
+        boxes.push({ cx: fx ? MW - a[i] : a[i], cy: fy ? MH - a[N + i] : a[N + i], w: a[2 * N + i], h: a[3 * N + i], score: sc });
+      }
     }
     boxes.sort((p, q) => q.score - p.score);
     const keep = [];
@@ -317,6 +330,10 @@ function consistencyFilter(blobs, d, W, H){
       if(gap) bad.add(b);
     }
     out = out.filter(o => !bad.has(o));
+  }
+  // (1-2) v22.10: 동그란 약인데 가로·세로 모두 1.35배 넘게 큰 상자가 다른 알약 점을 품고 있으면 = 붙은 알약을 한 번에 감싼 상자 → 버림
+  if(round){
+    out = out.filter(b => !(Math.min(b.w, b.h) > kS * 1.35 && out.some(o => o !== b && Math.min(o.w, o.h) <= kS * 1.35 && inside(o, b) && Math.hypot(o.x - b.x, o.y - b.y) < kL * 0.75)));
   }
   // (2) 동그란 약인데 두 배 길쭉한 상자(붙은 두 알을 한 알로 본 것) → 두 알로 셈
   if(round){
@@ -673,7 +690,7 @@ async function startCam(){
     try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").style.visibility = "visible"; }catch(e){}
     $("#msg").classList.add("hidden");
-    setTimeout(()=>{ try{ $("#ver").textContent = "v22.6 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
+    setTimeout(()=>{ try{ $("#ver").textContent = "v22.10 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
     resize();
     if(!frozen) $("#status").textContent = READY;
   }catch(err){
