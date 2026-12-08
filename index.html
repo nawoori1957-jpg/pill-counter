@@ -52,6 +52,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
 <div id="res" class="hidden">
   <div class="row"><button id="minus" class="pm" aria-label="하나 빼기">−</button><div id="rcount">0</div><button id="plus" class="pm" aria-label="하나 더하기">+</button></div>
   <div id="rhint">잘못 센 점을 눌러 빼기 · 빈 곳을 눌러 더하기</div>
+  <div class="row"><button id="saveShot" class="small" style="min-height:36px;font-size:13px;padding:0 14px">📷 센 사진 저장 (점 없는 원본)</button></div>
 </div>
 <div id="bottom">
   <div id="setPanel" class="row hidden"><span class="small">감도</span><input type="range" id="sens" min="50" max="110" step="1"></div>
@@ -62,7 +63,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.10</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.12</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -690,7 +691,7 @@ async function startCam(){
     try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").style.visibility = "visible"; }catch(e){}
     $("#msg").classList.add("hidden");
-    setTimeout(()=>{ try{ $("#ver").textContent = "v22.10 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
+    setTimeout(()=>{ try{ $("#ver").textContent = "v22.12 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
     resize();
     if(!frozen) $("#status").textContent = READY;
   }catch(err){
@@ -740,6 +741,22 @@ async function analyzeSnap(){
   for(const [x, y] of prevRemoved){ const b = nearestBlob(x, y, 6); if(b) b.removed = true; }
   updateFrozenCount();
 }
+// v22.12: 앱이 실제로 센 사진(틀 안, 점 없는 원본 해상도)을 저장 — 놓친 알약 원인을 같은 사진으로 확인하기 위함
+$("#saveShot").onclick = async () => {
+  try{
+    if(!hc.width) return;
+    const G = guideRect(hc.width, hc.height), c = document.createElement("canvas");
+    c.width = Math.round(G.w); c.height = Math.round(G.h);
+    c.getContext("2d").drawImage(hc, G.x, G.y, G.w, G.h, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.95));
+    const t = new Date(), z = n => String(n).padStart(2, "0");
+    const name = `알약_${t.getFullYear()}${z(t.getMonth()+1)}${z(t.getDate())}_${z(t.getHours())}${z(t.getMinutes())}${z(t.getSeconds())}_${frozenCount()}개.jpg`;
+    const file = new File([blob], name, { type: "image/jpeg" });
+    if(navigator.canShare && navigator.canShare({ files: [file] })){ await navigator.share({ files: [file], title: name }); return; }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }catch(e){ if(e && e.name !== "AbortError") $("#status").textContent = "저장 실패: " + e.message; }
+};
 function frozenCount(){
   if(!result) return 0;
   return Math.max(0, result.blobs.reduce((s, b) => s + (b.removed || b.edge || b.off ? 0 : b.n), 0) + adds.length + adj);
