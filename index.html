@@ -63,7 +63,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.14</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.15</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -365,7 +365,7 @@ function capsuleFix(blobs, d, W, H, dbg){
   const S = 2, gw = Math.ceil(W / S), gh = Math.ceil(H / S), N = gw * gh, fg = new Uint8Array(N);
   // 쟁반 가장자리(밝은 테두리)·책상은 빼려고 AI가 찾은 상자 근처(1.3배)만 봄
   const near = new Uint8Array(N);
-  for(const b of blobs){ const rx = b.w * 0.65, ry = b.h * 0.65;
+  for(const b of blobs){ const rx = b.w * 0.6, ry = b.h * 0.6;
     for(let gy = Math.max(0, Math.floor((b.y - ry) / S)); gy <= Math.min(gh - 1, Math.floor((b.y + ry) / S)); gy++)
       for(let gx = Math.max(0, Math.floor((b.x - rx) / S)); gx <= Math.min(gw - 1, Math.floor((b.x + rx) / S)); gx++) near[gy * gw + gx] = 1; }
   // 쟁반 밝기는 조명 따라 곳곳이 다름 → 48픽셀 칸마다 '쟁반 색감' 점들의 어두운 쪽(30%) 밝기를 그 자리 쟁반 밝기로 봄
@@ -417,18 +417,24 @@ function capsuleFix(blobs, d, W, H, dbg){
   if(elMed < 1.8) return blobs;
   const singles = has.filter(c => c.el > 1.8 && c.el < 4.5);
   if(singles.length < 3) return blobs;
-  const U = med(singles.map(c => c.area));      // 캡슐 한 알 넓이
+  // 캡슐 한 알 넓이: 덩어리 넓이 중 작은 쪽 무리(하위 25% 근처)의 가운데값 — 두 알씩 붙은 덩어리가 많아도 한 알 크기를 잡도록 (v22.15)
+  const sa = singles.map(c => c.area).sort((a, b) => a - b), p25 = sa[Math.floor(sa.length * 0.25)];
+  const U = med(sa.filter(a => a < p25 * 1.4));
   // 캡슐 한 알에 AI 점이 평균 몇 개 찍히는지 (가까이 찍으면 2개쯤, 멀리서는 1개쯤)
   const one = has.filter(c => c.el > 1.8 && c.area > U * 0.7 && c.area < U * 1.35);
   const r = Math.max(1, one.reduce((a, c) => a + c.mem.length, 0) / Math.max(1, one.length));
   if(dbg) console.log(' U', U, 'r', r.toFixed(2));
+  const Wref = med(has.filter(c => c.el > 1.8 && c.area > U * 0.7 && c.area < U * 1.35).map(c => c.Wd).concat([]).length ? has.filter(c => c.el > 1.8 && c.area > U * 0.7 && c.area < U * 1.35).map(c => c.Wd) : singles.map(c => c.Wd));
+  if(dbg) console.log(' Wref', Wref.toFixed(1));
   const out = free.slice();
   for(const c of has){
     const k = c.mem.length;
     let n = Math.max(1, Math.round(c.area / U));
     // 여러 알이 겹친 무더기: 넓이는 겹친 만큼 적게, AI 점은 반쪽씩 많게 나오므로 둘을 반반 섞음
     if(c.area > U * 1.5) n = Math.max(n, Math.round((c.area / U + k / r) / 2));
-    if(n > k * 2 + 1) n = k;                       // 쟁반 밖 큰 덩어리 등 넓이를 믿기 어려우면 AI 개수 그대로
+    if(n > k * 2 + 1) n = k;
+    // v22.15: 온전한 캡슐 1알의 폭을 기준으로, 덩어리 폭이 기준의 1.6배 넘으면 나란히 붙은 두 알 이상 → 한 알로 합치지 않음
+    if(n < 2 && k >= 2 && (c.Wd > Wref * 1.6 || c.el < elMed * 0.7)) n = 2;                       // 쟁반 밖 큰 덩어리 등 넓이를 믿기 어려우면 AI 개수 그대로
     if(dbg && (n !== k)) console.log(`  comp area ${c.area} (${(c.area/U).toFixed(2)}U) el ${c.el.toFixed(2)} ai ${k} -> ${n}`);
     if(n >= k){ out.push(...c.mem); continue; }   // 넓이보다 AI가 적게 찾았으면 AI를 믿음
     if(n === 1){
@@ -790,7 +796,7 @@ async function startCam(){
     try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").style.visibility = "visible"; }catch(e){}
     $("#msg").classList.add("hidden");
-    setTimeout(()=>{ try{ $("#ver").textContent = "v22.14 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
+    setTimeout(()=>{ try{ $("#ver").textContent = "v22.15 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
     resize();
     if(!frozen) $("#status").textContent = READY;
   }catch(err){
