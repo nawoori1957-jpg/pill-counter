@@ -63,7 +63,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.12</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.13</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -226,6 +226,7 @@ function trayFilter(blobs, d, W, H){
       if(R < 0 || G2 < 0 || B2 < 0 || R > 15 || G2 > 15 || B2 > 15) continue; v += bins[(R<<8)|(G2<<4)|B2]; }
     if(v > bv){ bv = v; best = k; } }
   const TR = (best>>8)*16 + 8, TG = ((best>>4)&15)*16 + 8, TB = (best&15)*16 + 8, TS = TR + TG + TB + 1, TS2 = TS + 60;
+  _trayColor = [TR, TG, TB];   // v22.13: 캡슐 덩어리 세기에 씀
   const trayLike = (x, y) => {
     const p = (y*W + x)*4, r = d[p], g = d[p+1], b = d[p+2], s = r + g + b + 1, s2 = s + 60, ratio = s / TS;
     const chd = Math.abs((r+20)/s2 - (TR+20)/TS2) + Math.abs((g+20)/s2 - (TG+20)/TS2);
@@ -353,6 +354,104 @@ function consistencyFilter(blobs, d, W, H){
 }
 
 
+
+// v22.13: 길쭉한 캡슐 — AI가 캡슐 하나를 반쪽씩 두 번 잡는 문제
+// 쟁반 색이 아닌 곳(알약 자리)을 덩어리로 묶어, 덩어리 하나 = 알약 몇 개인지 넓이로 셈.
+// 오늘 약이 길쭉한 캡슐일 때만 작동 (동그란 알약은 예전과 완전히 같음)
+let _trayColor = null;
+function capsuleFix(blobs, d, W, H, dbg){
+  if(!_trayColor || blobs.length < 3) return blobs;
+  const [TR, TG, TB] = _trayColor, TS = TR + TG + TB + 1, TS2 = TS + 60;
+  const S = 2, gw = Math.ceil(W / S), gh = Math.ceil(H / S), N = gw * gh, fg = new Uint8Array(N);
+  // 쟁반 가장자리(밝은 테두리)·책상은 빼려고 AI가 찾은 상자 근처(1.3배)만 봄
+  const near = new Uint8Array(N);
+  for(const b of blobs){ const rx = b.w * 0.65, ry = b.h * 0.65;
+    for(let gy = Math.max(0, Math.floor((b.y - ry) / S)); gy <= Math.min(gh - 1, Math.floor((b.y + ry) / S)); gy++)
+      for(let gx = Math.max(0, Math.floor((b.x - rx) / S)); gx <= Math.min(gw - 1, Math.floor((b.x + rx) / S)); gx++) near[gy * gw + gx] = 1; }
+  // 쟁반 밝기는 조명 따라 곳곳이 다름 → 48픽셀 칸마다 '쟁반 색감' 점들의 어두운 쪽(30%) 밝기를 그 자리 쟁반 밝기로 봄
+  const lum = (p) => d[p] + d[p+1] + d[p+2];
+  const chroma = (p) => { const r = d[p], g = d[p+1], b = d[p+2], s2 = r + g + b + 61;
+    return Math.abs((r+20)/s2 - (TR+20)/TS2) + Math.abs((g+20)/s2 - (TG+20)/TS2); };
+  const B = 48, bw = Math.ceil(W / B), bh = Math.ceil(H / B), bg = new Float32Array(bw * bh);
+  for(let by = 0; by < bh; by++) for(let bx = 0; bx < bw; bx++){
+    const v = [];
+    for(let y = by * B; y < Math.min(H, by * B + B); y += 3) for(let x = bx * B; x < Math.min(W, bx * B + B); x += 3){ const p = (y * W + x) * 4; if(chroma(p) < 0.09 && !near[Math.floor(y / S) * gw + Math.floor(x / S)]) v.push(lum(p)); }
+    v.sort((a, b) => a - b); bg[by * bw + bx] = v.length > 12 ? v[Math.floor(v.length * 0.5)] : -1;
+  }
+  // 쟁반 점이 거의 없는 칸은 이웃 칸 값으로 채움
+  for(let it = 0; it < 6; it++) for(let i = 0; i < bw * bh; i++){ if(bg[i] >= 0) continue; const x = i % bw, y = (i - x) / bw; let s = 0, n = 0;
+    for(const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const X = x + dx, Y = y + dy; if(X >= 0 && Y >= 0 && X < bw && Y < bh && bg[Y * bw + X] >= 0){ s += bg[Y * bw + X]; n++; } }
+    if(n) bg[i] = s / n; }
+  for(let i = 0; i < bw * bh; i++) if(bg[i] < 0) bg[i] = TS;
+  const bgAt = (x, y) => { const fx = Math.min(bw - 1.001, Math.max(0, x / B - 0.5)), fy = Math.min(bh - 1.001, Math.max(0, y / B - 0.5)), x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0;
+    const g = (X, Y) => bg[Math.min(bh - 1, Y) * bw + Math.min(bw - 1, X)];
+    return (g(x0, y0) * (1 - ax) + g(x0 + 1, y0) * ax) * (1 - ay) + (g(x0, y0 + 1) * (1 - ax) + g(x0 + 1, y0 + 1) * ax) * ay; };
+  for(let gy = 0; gy < gh; gy++) for(let gx = 0; gx < gw; gx++){
+    const x = gx * S, y = gy * S, p = (y * W + x) * 4, rr = lum(p) / Math.max(30, bgAt(x, y));
+    if(chroma(p) >= 0.09 || rr > 1.25 || rr < 0.4) fg[gy * gw + gx] = 1;
+  }
+  for(let i = 0; i < N; i++) if(!near[i]) fg[i] = 0;
+  // 작은 틈(캡슐 글씨·그림자로 끊긴 곳)은 1칸 넓혀 이어 붙임
+  const dl = new Uint8Array(N);
+  for(let gy = 0; gy < gh; gy++) for(let gx = 0; gx < gw; gx++){ if(!fg[gy * gw + gx]) continue;
+    for(let dy = -1; dy <= 1; dy++) for(let dx = -1; dx <= 1; dx++){ const X = gx + dx, Y = gy + dy; if(X >= 0 && Y >= 0 && X < gw && Y < gh) dl[Y * gw + X] = 1; } }
+  const comp = new Int32Array(N).fill(-1), info = [];
+  for(let i = 0; i < N; i++){ if(!dl[i] || comp[i] >= 0) continue;
+    const c = info.length, st = [i]; comp[i] = c; let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+    while(st.length){ const q = st.pop(), qx = q % gw, qy = (q - qx) / gw;
+      if(fg[q]){ n++; sx += qx; sy += qy; sxx += qx*qx; syy += qy*qy; sxy += qx*qy; }
+      for(const nb of [q - 1, q + 1, q - gw, q + gw]){ if(nb < 0 || nb >= N) continue; if(Math.abs((nb % gw) - qx) > 1) continue; if(dl[nb] && comp[nb] < 0){ comp[nb] = c; st.push(nb); } } }
+    n = Math.max(n, 1);
+    const mx = sx / n, my = sy / n, a = sxx / n - mx*mx, b = syy / n - my*my, cc = sxy / n - mx*my;
+    const t = Math.sqrt(((a - b) / 2) ** 2 + cc * cc), l1 = (a + b) / 2 + t, l2 = Math.max(1e-6, (a + b) / 2 - t);
+    info.push({ id: c, area: n * S * S, el: Math.sqrt(l1 / l2), cx: mx * S, cy: my * S, ang: 0.5 * Math.atan2(2 * cc, a - b), L: 4 * Math.sqrt(l1) * S, Wd: 4 * Math.sqrt(l2) * S, mem: [] });
+  }
+  const free = [];
+  for(const b of blobs){ const c = comp[Math.min(gh - 1, Math.floor(b.y / S)) * gw + Math.min(gw - 1, Math.floor(b.x / S))]; if(c >= 0) info[c].mem.push(b); else free.push(b); }
+  const has = info.filter(c => c.mem.length);
+  if(has.length < 3) return blobs;
+  const med = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+  // 길쭉한 약인지: 알약이 든 덩어리 대부분이 길이/폭 1.8배 넘게 길쭉하면 캡슐로 봄
+  const elMed = med(has.map(c => c.el));
+  if(dbg) console.log(' elMed', elMed.toFixed(2));
+  if(elMed < 1.8) return blobs;
+  const singles = has.filter(c => c.el > 1.8 && c.el < 4.5);
+  if(singles.length < 3) return blobs;
+  const U = med(singles.map(c => c.area));      // 캡슐 한 알 넓이
+  // 캡슐 한 알에 AI 점이 평균 몇 개 찍히는지 (가까이 찍으면 2개쯤, 멀리서는 1개쯤)
+  const one = has.filter(c => c.el > 1.8 && c.area > U * 0.7 && c.area < U * 1.35);
+  const r = Math.max(1, one.reduce((a, c) => a + c.mem.length, 0) / Math.max(1, one.length));
+  if(dbg) console.log(' U', U, 'r', r.toFixed(2));
+  const out = free.slice();
+  for(const c of has){
+    const k = c.mem.length;
+    let n = Math.max(1, Math.round(c.area / U));
+    // 여러 알이 겹친 무더기: 넓이는 겹친 만큼 적게, AI 점은 반쪽씩 많게 나오므로 둘을 반반 섞음
+    if(c.area > U * 1.5) n = Math.max(n, Math.round((c.area / U + k / r) / 2));
+    if(n > k * 2 + 1) n = k;                       // 쟁반 밖 큰 덩어리 등 넓이를 믿기 어려우면 AI 개수 그대로
+    if(dbg && (n !== k)) console.log(`  comp area ${c.area} (${(c.area/U).toFixed(2)}U) el ${c.el.toFixed(2)} ai ${k} -> ${n}`);
+    if(n >= k){ out.push(...c.mem); continue; }   // 넓이보다 AI가 적게 찾았으면 AI를 믿음
+    if(n === 1){
+      const ca = Math.cos(c.ang), sa = Math.sin(c.ang);
+      const w = Math.abs(c.L * ca) + Math.abs(c.Wd * sa), h = Math.abs(c.L * sa) + Math.abs(c.Wd * ca);
+      const best = c.mem.reduce((p, q) => (q.score || 0) > (p.score || 0) ? q : p);
+      out.push({ ...best, x: c.cx, y: c.cy, w, h, area: c.area, n: 1, capsule: k });
+      continue;
+    }
+    // 여러 알이 붙은 덩어리: 가장 가까운 두 점을 하나로 합치기를 n개 남을 때까지
+    let pts = c.mem.map(b => ({ ...b, _w: 1 }));
+    while(pts.length > n){
+      let bi = 0, bj = 1, bd = Infinity;
+      for(let i = 0; i < pts.length; i++) for(let j = i + 1; j < pts.length; j++){ const dd = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y); if(dd < bd){ bd = dd; bi = i; bj = j; } }
+      const p = pts[bi], q = pts[bj], ww = p._w + q._w;
+      const x0 = Math.min(p.x - p.w/2, q.x - q.w/2), x1 = Math.max(p.x + p.w/2, q.x + q.w/2), y0 = Math.min(p.y - p.h/2, q.y - q.h/2), y1 = Math.max(p.y + p.h/2, q.y + q.h/2);
+      const m = { ...(p.score >= q.score ? p : q), x: (p.x * p._w + q.x * q._w) / ww, y: (p.y * p._w + q.y * q._w) / ww, w: x1 - x0, h: y1 - y0, _w: ww, capsule: 2 };
+      pts = pts.filter((_, i) => i !== bi && i !== bj); pts.push(m);
+    }
+    out.push(...pts);
+  }
+  return out;
+}
 </script>
 <script id="core">
 "use strict";
@@ -691,7 +790,7 @@ async function startCam(){
     try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").style.visibility = "visible"; }catch(e){}
     $("#msg").classList.add("hidden");
-    setTimeout(()=>{ try{ $("#ver").textContent = "v22.12 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
+    setTimeout(()=>{ try{ $("#ver").textContent = "v22.13 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
     resize();
     if(!frozen) $("#status").textContent = READY;
   }catch(err){
@@ -729,6 +828,7 @@ async function analyzeSnap(){
     const r = await PillAI.detect(md, MW, MH, conf);
     r.blobs = trayFilter(r.blobs, md, MW, MH);   // 틀 안이라도 쟁반 밖(책상 위 가위·펜 등)이면 제외
     r.blobs = consistencyFilter(r.blobs, md, MW, MH);   // 같은 약 전제: 크기·색이 동떨어진 것(블리스터 칸 등) 제외
+    r.blobs = capsuleFix(r.blobs, md, MW, MH);   // v22.13: 길쭉한 캡슐을 반쪽씩 두 번 센 것 → 한 알로 (동그란 약은 그대로)
     // 알약 중심이 틀 안에 있는 것만
     r.blobs = r.blobs.filter(b => b.x >= ox && b.x <= ox + nw && b.y >= oy && b.y <= oy + nh);
     for(const b of r.blobs){ b.x = (b.x - ox) / s + G.x; b.y = (b.y - oy) / s + G.y; b.w /= s; b.h /= s; b.area /= s * s; }
