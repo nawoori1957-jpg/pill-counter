@@ -63,7 +63,7 @@ input[type=range]{flex:1;max-width:240px;accent-color:#60a5fa}
   </div>
 </div>
 <div id="msg" class="hidden"></div>
-<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.13</div>
+<div id="ver" style="position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);font-size:11px;opacity:.6;pointer-events:none">v22.14</div>
 
 <!-- ===== 알약 인식 핵심 (화면과 무관한 순수 계산) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
@@ -388,7 +388,7 @@ function capsuleFix(blobs, d, W, H, dbg){
     return (g(x0, y0) * (1 - ax) + g(x0 + 1, y0) * ax) * (1 - ay) + (g(x0, y0 + 1) * (1 - ax) + g(x0 + 1, y0 + 1) * ax) * ay; };
   for(let gy = 0; gy < gh; gy++) for(let gx = 0; gx < gw; gx++){
     const x = gx * S, y = gy * S, p = (y * W + x) * 4, rr = lum(p) / Math.max(30, bgAt(x, y));
-    if(chroma(p) >= 0.09 || rr > 1.25 || rr < 0.4) fg[gy * gw + gx] = 1;
+    if(chroma(p) >= 0.05 || rr > 1.25 || rr < 0.4) fg[gy * gw + gx] = 1;   // v22.14: 0.09→0.05 연한 연두색 반쪽도 캡슐로 봄
   }
   for(let i = 0; i < N; i++) if(!near[i]) fg[i] = 0;
   // 작은 틈(캡슐 글씨·그림자로 끊긴 곳)은 1칸 넓혀 이어 붙임
@@ -790,7 +790,7 @@ async function startCam(){
     try{ await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); }catch(e){}
     try{ const cap = track.getCapabilities ? track.getCapabilities() : {}; if(cap.torch) $("#torch").style.visibility = "visible"; }catch(e){}
     $("#msg").classList.add("hidden");
-    setTimeout(()=>{ try{ $("#ver").textContent = "v22.13 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
+    setTimeout(()=>{ try{ $("#ver").textContent = "v22.14 · " + video.videoWidth + "×" + video.videoHeight; }catch(e){} }, 800);
     resize();
     if(!frozen) $("#status").textContent = READY;
   }catch(err){
